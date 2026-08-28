@@ -54,10 +54,6 @@ func main() {
 	// Создаем WebSocket клиента
 	wsClient := client.NewWSClient(*serverURL, *clientID, *debug)
 
-	// Пытаемся подключиться (если не получится - handleDisconnect будет пытаться бесконечно)
-	// Не используем log.Fatalf чтобы не завершать программу при первой неудаче
-	_ = wsClient.Connect() // Игнорируем ошибку - реконнект будет в handleDisconnect
-
 	// Создаем монитор буфера обмена
 	clipMonitor := client.NewClipboardMonitor(*debug, func(content string) {
 		// Проверяем размер
@@ -91,8 +87,8 @@ func main() {
 				}
 
 				if *debug {
-					log.Printf("Received clipboard update from %s (hash: %s, size: %d bytes)",
-						msg.ClientID, msg.Hash[:8], len(msg.Content))
+					log.Printf("Received clipboard update from %s (hash: %.8s, size: %d bytes)",
+						msg.ClientID, msg.Hash, len(msg.Content))
 				}
 
 				// Обновляем локальный буфер обмена

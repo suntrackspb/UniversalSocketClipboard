@@ -13,7 +13,9 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  protocol.ReadBufferSize,
 	WriteBufferSize: protocol.WriteBufferSize,
 	CheckOrigin: func(r *http.Request) bool {
-		// Разрешаем подключения из локальной сети
+		// Origin не проверяем: клиенты нативные, а не браузерные.
+		// Ограничение доступа - на уровне сети (порт 9090 только из LAN,
+		// см. INSTALL_SERVER.md).
 		return true
 	},
 }
@@ -97,8 +99,9 @@ func (c *Client) readPump() {
 		// Обрабатываем сообщение в зависимости от типа
 		switch msg.Type {
 		case protocol.TypeClipboardUpdate:
-			log.Printf("Clipboard update from client %s (hash: %s, size: %d bytes)",
-				c.ID, msg.Hash[:8], len(msg.Content))
+			// %.8s не паникует на коротком/пустом хеше в отличие от msg.Hash[:8]
+			log.Printf("Clipboard update from client %s (hash: %.8s, size: %d bytes)",
+				c.ID, msg.Hash, len(msg.Content))
 
 			// Проверяем дедупликацию
 			if msg.Hash != "" && c.LastHash == msg.Hash {
