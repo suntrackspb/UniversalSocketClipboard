@@ -3,91 +3,154 @@ package client
 import (
 	"log"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/denisuvarov/openwrt-clipboard/internal/protocol"
 	"github.com/gorilla/websocket"
 )
 
-// WSClient представляет WebSocket клиента
+const (
+	// writeWait - дедлайн на одну операцию записи в сокет
+	writeWait = 10 * time.Second
+
+	// defaultReconnectDelay - пауза между попытками переподключения
+	defaultReconnectDelay = 5 * time.Second
+)
+
+// WSClient представляет WebSocket клиента.
+//
+// Внутри работает один супервайзер-цикл (run): он держит соединение,
+// поднимает на каждое подключение пару помп чтения/записи и перезапускает
+// их после разрыва. sendChan/receiveChan переживают реконнекты.
 type WSClient struct {
-	serverURL    string
-	conn         *websocket.Conn
-	clientID     string
-	sendChan     chan *protocol.Message
-	receiveChan  chan *protocol.Message
-	reconnecting bool
-	debug        bool
+	serverURL   string
+	clientID    string
+	sendChan    chan *protocol.Message
+	receiveChan chan *protocol.Message
+	debug       bool
+
+	// reconnectDelay - пауза между попытками переподключения;
+	// задаётся до Start(), далее только читается супервайзером.
+	reconnectDelay time.Duration
+
+	mu     sync.Mutex
+	conn   *websocket.Conn
+	closed bool
+	done   chan struct{}
 }
 
 // NewWSClient создает нового WebSocket клиента
 func NewWSClient(serverURL, clientID string, debug bool) *WSClient {
 	return &WSClient{
-		serverURL:   serverURL,
-		clientID:    clientID,
-		sendChan:    make(chan *protocol.Message, 10),
-		receiveChan: make(chan *protocol.Message, 10),
-		debug:       debug,
+		serverURL:      serverURL,
+		clientID:       clientID,
+		sendChan:       make(chan *protocol.Message, 10),
+		receiveChan:    make(chan *protocol.Message, 10),
+		debug:          debug,
+		done:           make(chan struct{}),
+		reconnectDelay: defaultReconnectDelay,
 	}
 }
 
-// Connect подключается к серверу
-func (c *WSClient) Connect() error {
+// Start запускает супервайзер-цикл клиента (неблокирующе).
+func (c *WSClient) Start() {
+	go c.run()
+}
+
+// run - супервайзер: подключается, обслуживает соединение, переподключается.
+func (c *WSClient) run() {
+	for {
+		if c.isClosed() {
+			return
+		}
+
+		conn, err := c.dial()
+		if err != nil {
+			if c.debug {
+				log.Printf("Connect failed: %v (retry in %v)", err, c.reconnectDelay)
+			}
+			if !c.sleep(c.reconnectDelay) {
+				return
+			}
+			continue
+		}
+
+		c.setConn(conn)
+		if c.debug {
+			log.Printf("Connected to server")
+		}
+
+		// Приветствие отправляем до старта помп - здесь мы единственный писатель.
+		if hello, mErr := protocol.NewMessage(protocol.TypeClientHello, c.clientID, "").ToJSON(); mErr == nil {
+			conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if wErr := conn.WriteMessage(websocket.TextMessage, hello); wErr != nil && c.debug {
+				log.Printf("Failed to send hello: %v", wErr)
+			}
+		}
+
+		// Блокируется, пока это соединение живо.
+		c.serveConn(conn)
+		c.setConn(nil)
+
+		if c.debug {
+			log.Printf("Disconnected from server, will reconnect...")
+		}
+		if !c.sleep(c.reconnectDelay) {
+			return
+		}
+	}
+}
+
+// dial устанавливает новое соединение.
+func (c *WSClient) dial() (*websocket.Conn, error) {
 	u, err := url.Parse(c.serverURL)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	// Попытка подключения
 	if c.debug {
 		log.Printf("Connecting to %s", u.String())
 	}
 	conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	c.conn = conn
-	if c.debug {
-		log.Printf("Connected to server")
-	}
-
-	// Отправляем приветствие
-	helloMsg := protocol.NewMessage(protocol.TypeClientHello, c.clientID, "")
-	if err := c.sendMessage(helloMsg); err != nil && c.debug {
-		log.Printf("Failed to send hello: %v", err)
-	}
-
-	return nil
+	return conn, nil
 }
 
-// Start запускает клиента
-func (c *WSClient) Start() {
-	go c.readPump()
-	go c.writePump()
-}
+// serveConn поднимает помпы чтения и записи для одного соединения и ждёт,
+// пока любая из них не завершится, после чего гасит вторую.
+func (c *WSClient) serveConn(conn *websocket.Conn) {
+	connDone := make(chan struct{})
+	var once sync.Once
+	stop := func() { once.Do(func() { close(connDone) }) }
 
-// readPump читает сообщения от сервера
-func (c *WSClient) readPump() {
-	defer func() {
-		if c.conn != nil {
-			c.conn.Close()
-		}
-		c.handleDisconnect()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		c.readPump(conn, stop)
+	}()
+	go func() {
+		defer wg.Done()
+		c.writePump(conn, connDone, stop)
 	}()
 
-	for {
-		if c.conn == nil {
-			time.Sleep(1 * time.Second)
-			continue
-		}
+	<-connDone
+	conn.Close() // разблокирует ReadMessage и следующую запись
+	wg.Wait()
+}
 
-		_, messageData, err := c.conn.ReadMessage()
+// readPump читает сообщения от сервера в рамках одного соединения.
+func (c *WSClient) readPump(conn *websocket.Conn, stop func()) {
+	defer stop()
+
+	for {
+		_, messageData, err := conn.ReadMessage()
 		if err != nil {
 			if c.debug && websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 				log.Printf("WebSocket read error: %v", err)
 			}
-			c.handleDisconnect()
 			return
 		}
 
@@ -99,7 +162,6 @@ func (c *WSClient) readPump() {
 			continue
 		}
 
-		// Отправляем сообщение в канал получения
 		select {
 		case c.receiveChan <- msg:
 		default:
@@ -110,70 +172,66 @@ func (c *WSClient) readPump() {
 	}
 }
 
-// writePump отправляет сообщения на сервер
-func (c *WSClient) writePump() {
+// writePump отправляет сообщения и ping в рамках одного соединения.
+func (c *WSClient) writePump(conn *websocket.Conn, connDone <-chan struct{}, stop func()) {
+	defer stop()
+
 	ticker := time.NewTicker(protocol.PingInterval)
-	defer func() {
-		ticker.Stop()
-		if c.conn != nil {
-			c.conn.Close()
-		}
-	}()
+	defer ticker.Stop()
 
 	for {
+		// Приоритет завершению: не вычитываем sendChan на мёртвое соединение.
 		select {
+		case <-connDone:
+			return
+		case <-c.done:
+			return
+		default:
+		}
+
+		select {
+		case <-connDone:
+			return
+		case <-c.done:
+			return
 		case msg := <-c.sendChan:
-			if c.conn == nil {
+			data, err := msg.ToJSON()
+			if err != nil {
 				if c.debug {
-					log.Printf("Not connected, cannot send message")
+					log.Printf("Marshal error: %v", err)
 				}
 				continue
 			}
-
-			if err := c.sendMessage(msg); err != nil {
+			conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
 				if c.debug {
 					log.Printf("Send error: %v", err)
 				}
-				c.handleDisconnect()
+				c.requeue(msg) // отправит следующая помпа после реконнекта
 				return
 			}
-
 		case <-ticker.C:
-			if c.conn == nil {
-				continue
-			}
-
-			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				if c.debug {
 					log.Printf("Ping error: %v", err)
 				}
-				c.handleDisconnect()
 				return
 			}
 		}
 	}
 }
 
-// sendMessage отправляет сообщение на сервер
-func (c *WSClient) sendMessage(msg *protocol.Message) error {
-	data, err := msg.ToJSON()
-	if err != nil {
-		return err
-	}
-
-	c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return c.conn.WriteMessage(websocket.TextMessage, data)
-}
-
-// SendClipboard отправляет обновление буфера обмена
+// SendClipboard кладёт обновление буфера в очередь на отправку.
+// Если соединения нет или очередь полна - обновление отбрасывается
+// (устаревший буфер обмена не нужен).
 func (c *WSClient) SendClipboard(content string) {
 	msg := protocol.NewMessage(protocol.TypeClipboardUpdate, c.clientID, content)
 
 	select {
 	case c.sendChan <- msg:
 		if c.debug {
-			log.Printf("Sending clipboard update (hash: %s, size: %d bytes)", msg.Hash[:8], len(content))
+			log.Printf("Queued clipboard update (hash: %.8s, size: %d bytes)", msg.Hash, len(content))
 		}
 	default:
 		if c.debug {
@@ -187,48 +245,50 @@ func (c *WSClient) ReceiveChan() <-chan *protocol.Message {
 	return c.receiveChan
 }
 
-// handleDisconnect обрабатывает разрыв соединения
-// Бесконечно пытается переподключиться
-func (c *WSClient) handleDisconnect() {
-	if c.reconnecting {
-		return
+// requeue пытается неблокирующе вернуть сообщение в очередь на отправку.
+func (c *WSClient) requeue(msg *protocol.Message) {
+	select {
+	case c.sendChan <- msg:
+	default:
 	}
-
-	c.reconnecting = true
-	c.conn = nil
-
-	if c.debug {
-		log.Printf("Disconnected from server, attempting to reconnect...")
-	}
-
-	// Пытаемся переподключиться в фоне
-	go func() {
-		for {
-			time.Sleep(5 * time.Second)
-
-			if c.debug {
-				log.Printf("Reconnecting...")
-			}
-			if err := c.Connect(); err != nil {
-				if c.debug {
-					log.Printf("Reconnect failed: %v", err)
-				}
-				continue
-			}
-
-			c.reconnecting = false
-			if c.debug {
-				log.Printf("Reconnected successfully")
-			}
-			return
-		}
-	}()
 }
 
-// Close закрывает соединение
+// Close останавливает супервайзер и закрывает текущее соединение.
 func (c *WSClient) Close() error {
-	if c.conn != nil {
-		return c.conn.Close()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	close(c.done)
+	conn := c.conn
+	c.mu.Unlock()
+
+	if conn != nil {
+		return conn.Close()
 	}
 	return nil
+}
+
+func (c *WSClient) setConn(conn *websocket.Conn) {
+	c.mu.Lock()
+	c.conn = conn
+	c.mu.Unlock()
+}
+
+func (c *WSClient) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// sleep ждёт d или досрочно возвращает false, если клиент закрыт.
+func (c *WSClient) sleep(d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-c.done:
+		return false
+	}
 }

@@ -20,6 +20,26 @@ Manual installation and autostart of the Universal Socket Clipboard server on Op
 
 ---
 
+### ⚠️ Только для локальной сети
+
+Сервер **не имеет аутентификации и шифрования**. Любой, кто может открыть порт
+`9090`, читает и **перезаписывает** буфер обмена на всех подключённых
+устройствах (а через буфер часто проходят пароли и одноразовые коды). Держите
+порт доступным только из LAN:
+
+- **OpenWRT:** входящий трафик из WAN по умолчанию отбрасывается — просто
+  **не создавайте** для порта `9090` правило проброса (port forward) или
+  traffic-rule «WAN → this device». Проверка снаружи: `nc -vz <ваш_внешний_IP> 9090`
+  должен давать отказ.
+- **Linux-сервер:** привяжите сервис к адресу в LAN, а не ко всем интерфейсам —
+  `-addr 192.168.1.10:9090` вместо `-addr :9090`. Либо закройте порт файрволом:
+  `ufw allow from 192.168.0.0/16 to any port 9090` (и `ufw deny 9090` для всего
+  остального), либо аналогичное правило nftables/iptables.
+- Не публикуйте `9090` наружу через реверс-прокси без собственного слоя
+  авторизации.
+
+---
+
 ### OpenWRT (роутер)
 
 1. Соберите или скачайте бинарник `clipboard-server-openwrt`.
@@ -175,6 +195,25 @@ The server is provided as three binaries:
 - **Windows (x64)** — `clipboard-server-windows.exe` — for Windows servers and workstations
 
 Launch option: `-addr` — HTTP address and port (default `:9090`). Endpoints: `/ws` (WebSocket), `/health` (JSON), `/` (status page).
+
+---
+
+### ⚠️ LAN only
+
+The server has **no authentication and no encryption**. Anyone who can reach port
+`9090` can read and **overwrite** the clipboard on every connected device (and
+clipboards routinely carry passwords and one-time codes). Keep the port reachable
+from the LAN only:
+
+- **OpenWRT:** inbound WAN traffic is dropped by default — simply **do not add** a
+  port forward or a "WAN → this device" traffic rule for port `9090`. Verify from
+  outside: `nc -vz <your_public_IP> 9090` should be refused.
+- **Linux server:** bind the service to a LAN address instead of all interfaces —
+  `-addr 192.168.1.10:9090` rather than `-addr :9090`. Or firewall the port:
+  `ufw allow from 192.168.0.0/16 to any port 9090` (plus `ufw deny 9090`), or an
+  equivalent nftables/iptables rule.
+- Do not expose `9090` to the internet through a reverse proxy without adding your
+  own auth layer.
 
 ---
 

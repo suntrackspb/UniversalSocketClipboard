@@ -20,6 +20,8 @@ Universal Socket Clipboard — это централизованный буфе�
 - OpenWRT (роутер): `./build.sh` и `./deploy.sh`, либо ручная загрузка (см. INSTALL_SERVER.md).
 - Linux / Windows: соберите `make server-linux` или `make server-windows`, скопируйте бинарник и запустите `-addr :9090`; на Linux можно настроить systemd (пример юнита в INSTALL_SERVER.md).
 
+> ⚠️ **Только для LAN.** У сервера нет аутентификации и шифрования — держите порт `9090` доступным только из локальной сети (см. [INSTALL_SERVER.md](INSTALL_SERVER.md#-только-для-локальной-сети)).
+
 **Клиент:**
 
 ```bash
@@ -73,6 +75,8 @@ Universal Socket Clipboard is a centralized clipboard for your local network pow
 
 - OpenWRT: `./build.sh` and `./deploy.sh`, or manual setup (see INSTALL_SERVER.md).
 - Linux / Windows: `make server-linux` or `make server-windows`, then copy and run with `-addr :9090`; on Linux you can use the systemd unit (example in INSTALL_SERVER.md).
+
+> ⚠️ **LAN only.** The server has no authentication or encryption — keep port `9090` reachable from the local network only (see [INSTALL_SERVER.md](INSTALL_SERVER.md#lan-only)).
 
 **Client:**
 
