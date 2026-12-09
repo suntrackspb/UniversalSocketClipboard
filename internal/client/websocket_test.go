@@ -53,6 +53,12 @@ func (e *echoServer) handler(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
+		if msg.Type == protocol.TypeClientHello {
+			if err := conn.WriteJSON(protocol.NewMessage(protocol.TypeServerAck, "server", "connected")); err != nil {
+				return
+			}
+			continue
+		}
 		if msg.Type != protocol.TypeClipboardUpdate {
 			continue
 		}

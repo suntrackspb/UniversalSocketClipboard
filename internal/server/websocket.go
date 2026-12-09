@@ -44,7 +44,7 @@ func HandleWebSocket(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Регистрируем клиента
-	client.Hub.register <- client
+	hub.events <- hubEvent{client: client}
 
 	// Запускаем горутины для чтения и записи
 	go client.writePump()
@@ -54,7 +54,7 @@ func HandleWebSocket(hub *Hub, w http.ResponseWriter, r *http.Request) {
 // readPump читает сообщения от клиента
 func (c *Client) readPump() {
 	defer func() {
-		c.Hub.unregister <- c
+		c.Hub.events <- hubEvent{client: c, leave: true}
 		c.Conn.Close()
 	}()
 
@@ -90,9 +90,7 @@ func (c *Client) readPump() {
 		if len(msg.Content) > protocol.MaxContentSize {
 			log.Printf("Content too large from client %s: %d bytes", c.ID, len(msg.Content))
 			errorMsg := protocol.NewErrorMessage(c.ID, "content too large")
-			if errData, err := errorMsg.ToJSON(); err == nil {
-				c.Send <- errData
-			}
+			c.Hub.events <- hubEvent{client: c, message: errorMsg}
 			continue
 		}
 
@@ -103,30 +101,17 @@ func (c *Client) readPump() {
 			log.Printf("Clipboard update from client %s (hash: %.8s, size: %d bytes)",
 				c.ID, msg.Hash, len(msg.Content))
 
-			// Проверяем дедупликацию
-			if msg.Hash != "" && c.LastHash == msg.Hash {
-				log.Printf("Duplicate clipboard update from client %s, ignoring", c.ID)
-				continue
-			}
-
-			// Обновляем хеш клиента
-			c.LastHash = msg.Hash
-
-			// Рассылаем обновление всем остальным клиентам
-			c.Hub.Broadcast(msg, c.ID)
+			c.Hub.events <- hubEvent{client: c, message: msg}
 
 		case protocol.TypeClientHello:
 			log.Printf("Client hello from %s", c.ID)
 			ackMsg := protocol.NewMessage(protocol.TypeServerAck, "server", "connected")
-			if ackData, err := ackMsg.ToJSON(); err == nil {
-				c.Send <- ackData
-			}
+			ackMsg.AckUpdates = msg.AckUpdates
+			c.Hub.events <- hubEvent{client: c, message: ackMsg}
 
 		case protocol.TypePing:
 			pongMsg := protocol.NewMessage(protocol.TypePong, "server", "")
-			if pongData, err := pongMsg.ToJSON(); err == nil {
-				c.Send <- pongData
-			}
+			c.Hub.events <- hubEvent{client: c, message: pongMsg}
 
 		default:
 			log.Printf("Unknown message type from client %s: %s", c.ID, msg.Type)

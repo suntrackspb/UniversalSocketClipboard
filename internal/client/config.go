@@ -2,9 +2,13 @@ package client
 
 import (
 	"bufio"
+	"errors"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -79,4 +83,74 @@ func LoadServerURL() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ParseServerAddress expands host:port and preserves explicit WebSocket URLs verbatim.
+func ParseServerAddress(input string) (string, error) {
+	address := strings.TrimSpace(input)
+	invalid := errors.New("Укажите IP и порт, например 192.168.1.1:9090")
+	if !strings.Contains(address, "://") {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil || host == "" || strings.ContainsAny(address, "/?#@") {
+			return "", invalid
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", invalid
+		}
+		address = "ws://" + address + "/ws"
+	}
+	u, err := url.ParseRequestURI(address)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || strings.ContainsAny(address, "\r\n#") {
+		return "", invalid
+	}
+	return address, nil
+}
+
+// DisplayServerAddress shortens a URL only when the shorthand round-trips exactly.
+func DisplayServerAddress(address string) string {
+	short := strings.TrimSuffix(strings.TrimPrefix(address, "ws://"), "/ws")
+	if full, err := ParseServerAddress(short); err == nil && full == address {
+		return short
+	}
+	return address
+}
+
+// SaveServerURL preserves comments and other keys and atomically replaces the config.
+func SaveServerURL(address string) error {
+	address, err := ParseServerAddress(address)
+	if err != nil {
+		return err
+	}
+	path, err := ConfigPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lines := []string{"server=" + address}
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if len(data) > 0 && !strings.HasPrefix(strings.TrimSpace(line), "server=") {
+			lines = append(lines, line)
+		}
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(strings.Join(lines, "\n") + "\n")
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }

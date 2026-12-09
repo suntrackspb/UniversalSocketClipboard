@@ -81,3 +81,17 @@ func TestServerSurvivesEmptyHash(t *testing.T) {
 		}
 	}
 }
+
+func TestHubIgnoresRepliesAfterDisconnect(t *testing.T) {
+	h := NewHub()
+	c := &Client{Send: make(chan []byte, 1)}
+	h.handle(hubEvent{client: c})
+	reply := hubEvent{client: c, message: protocol.NewMessage(protocol.TypeServerAck, "server", "connected")}
+	h.handle(reply)
+	h.handle(reply) // queue is full, evict the slow reader
+	h.handle(reply) // its reader can still have submitted a reply
+	h.handle(hubEvent{client: c, leave: true})
+	if h.ClientCount() != 0 {
+		t.Fatal("disconnected client still registered")
+	}
+}

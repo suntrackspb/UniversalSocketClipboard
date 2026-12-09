@@ -16,7 +16,8 @@ const (
 	// TypeClientHello - приветствие от клиента при подключении
 	TypeClientHello MessageType = "client_hello"
 	// TypeServerAck - подтверждение от сервера
-	TypeServerAck MessageType = "server_ack"
+	TypeServerAck    MessageType = "server_ack"
+	TypeClipboardAck MessageType = "clipboard_ack"
 	// TypeError - сообщение об ошибке
 	TypeError MessageType = "error"
 	// TypePing - пинг для поддержания соединения
@@ -27,12 +28,13 @@ const (
 
 // Message - основная структура сообщения
 type Message struct {
-	Type      MessageType `json:"type"`
-	Content   string      `json:"content,omitempty"`
-	ClientID  string      `json:"client_id"`
-	Timestamp int64       `json:"timestamp"`
-	Hash      string      `json:"hash,omitempty"`
-	Error     string      `json:"error,omitempty"`
+	AckUpdates bool        `json:"ack_updates,omitempty"`
+	Type       MessageType `json:"type"`
+	Content    string      `json:"content,omitempty"`
+	ClientID   string      `json:"client_id"`
+	Timestamp  int64       `json:"timestamp"`
+	Hash       string      `json:"hash,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // ClipboardData - данные буфера обмена
