@@ -30,6 +30,8 @@ help:
 	@echo "  make client-linux         - Собрать клиент для Linux"
 	@echo "  make client-macos         - Собрать клиент для macOS (ARM64)"
 	@echo "  make client-macos-universal - Собрать универсальный клиент для macOS"
+	@echo "  make desktop-macos        - Приложение для строки меню Mac (сборка на macOS)"
+	@echo "  make desktop-windows      - Графический клиент для Windows x64"
 	@echo "  make clean                - Удалить собранные бинарники"
 	@echo "  make test                 - Запустить тесты"
 	@echo "  make deploy-server        - Загрузить сервер на роутер OpenWRT"
@@ -201,9 +203,23 @@ deploy-server-windows: server-windows
 # Запуск сервера локально для тестирования
 run-server: local-server
 	@echo "$(YELLOW)Запуск сервера локально...$(NC)"
-	@$(BIN_DIR)/clipboard-server
+	@if [ ! -f "$(BIN_DIR)/clipboard-tls/server.pem" ]; then $(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls" -init-tls localhost; fi
+	@if [ ! -f "$(BIN_DIR)/local.clipprofile" ]; then $(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls" -pair "$(BIN_DIR)/local.clipprofile"; fi
+	@$(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls"
 
 # Запуск клиента локально для тестирования
 run-client: local-client
 	@echo "$(YELLOW)Запуск клиента локально...$(NC)"
-	@$(BIN_DIR)/clipboard-client -server ws://localhost:9090/ws
+	@$(BIN_DIR)/clipboard-client -server localhost:9090 -profile "$(BIN_DIR)/local.clipprofile"
+
+.PHONY: desktop-macos desktop-windows
+MAC_APP := $(BIN_DIR)/OpenWRT Clipboard.app
+
+desktop-macos:
+	@mkdir -p "$(MAC_APP)/Contents/MacOS"
+	cp packaging/macos/Info.plist "$(MAC_APP)/Contents/Info.plist"
+	CGO_ENABLED=1 go build -trimpath -o "$(MAC_APP)/Contents/MacOS/clipboard-desktop" ./cmd/desktop
+	codesign --force --sign - "$(MAC_APP)"
+
+desktop-windows:
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$(BIN_DIR)/clipboard-desktop-windows.exe" ./cmd/desktop

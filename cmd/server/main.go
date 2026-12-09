@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -10,16 +11,41 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denisuvarov/openwrt-clipboard/internal/pairing"
 	"github.com/denisuvarov/openwrt-clipboard/internal/server"
 )
 
 var (
-	addr    = flag.String("addr", ":9090", "HTTP server address")
-	version = "dev" // Будет заменено при сборке через -ldflags
+	addr     = flag.String("addr", ":9090", "HTTPS server address")
+	tlsDir   = flag.String("tls-dir", "clipboard-tls", "Directory containing the server identity and public device certificates")
+	initHost = flag.String("init-tls", "", "Create a server identity for this IP or hostname and exit")
+	pair     = flag.String("pair", "", "Issue a new device profile at this path and exit")
+	version  = "dev" // Будет заменено при сборке через -ldflags
 )
 
 func main() {
 	flag.Parse()
+	if *initHost != "" && *pair != "" {
+		log.Fatal("Choose either -init-tls or -pair")
+	}
+	if *initHost != "" {
+		if err := pairing.Init(*tlsDir, *initHost); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("Server identity created in %s", *tlsDir)
+		return
+	}
+	if *pair != "" {
+		if err := pairing.Issue(*tlsDir, *pair); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("Device profile created at %s. Transfer it privately to this device.", *pair)
+		return
+	}
+	tlsConfig, err := pairing.ServerTLS(*tlsDir)
+	if err != nil {
+		log.Fatalf("Cannot load TLS identity: %v. Initialize it with -tls-dir DIR -init-tls SERVER_IP", err)
+	}
 
 	log.Printf("OpenWRT Clipboard Server %s", version)
 	log.Printf("Starting server on %s", *addr)
@@ -98,7 +124,7 @@ func main() {
         <div class="info">
             <strong>ℹ️ Информация:</strong><br>
             Сервер синхронизации буфера обмена для локальной сети.<br>
-            WebSocket эндпоинт: <code>ws://%s/ws</code>
+            WebSocket эндпоинт: <code>wss://%s/ws</code>
         </div>
         
         <div class="stats">
@@ -153,11 +179,12 @@ func main() {
         updateClients();
     </script>
 </body>
-</html>`, r.Host, hub.ClientCount(), version)
+</html>`, html.EscapeString(r.Host), hub.ClientCount(), version)
 	})
 
 	// HTTP сервер
 	httpServer := &http.Server{
+		TLSConfig:    tlsConfig,
 		Addr:         *addr,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
@@ -177,8 +204,8 @@ func main() {
 	}()
 
 	// Запускаем сервер
-	log.Printf("Server is ready. Open http://%s in browser", *addr)
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	log.Printf("Server is ready. Open https://%s in browser", *addr)
+	if err := httpServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("HTTP server error: %v", err)
 	}
 

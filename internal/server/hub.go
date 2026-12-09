@@ -2,156 +2,108 @@ package server
 
 import (
 	"log"
-	"sync"
+	"sync/atomic"
 
 	"github.com/denisuvarov/openwrt-clipboard/internal/protocol"
 )
 
-// Client представляет подключенного клиента
 type Client struct {
-	ID       string
-	Hub      *Hub
-	Conn     *WebSocketConn
-	Send     chan []byte
-	LastHash string // Хеш последнего отправленного сообщения
+	ID         string
+	Hub        *Hub
+	Conn       *WebSocketConn
+	Send       chan []byte
+	ackUpdates bool // owned by the hub
 }
 
-// Hub управляет всеми подключенными клиентами
+// All events for a connection share one FIFO, including registration and teardown.
+type hubEvent struct {
+	client  *Client
+	message *protocol.Message
+	leave   bool
+}
+
 type Hub struct {
-	// Зарегистрированные клиенты
-	clients map[*Client]bool
-
-	// Broadcast канал для всех клиентов
-	broadcast chan *BroadcastMessage
-
-	// Регистрация новых клиентов
-	register chan *Client
-
-	// Отмена регистрации клиентов
-	unregister chan *Client
-
-	// Мьютекс для безопасной работы с клиентами
-	mu sync.RWMutex
-
-	// Последнее состояние буфера обмена
+	events        chan hubEvent
+	clients       map[*Client]bool
+	count         atomic.Int32
 	lastClipboard *protocol.Message
 }
 
-// BroadcastMessage содержит сообщение и исключения
-type BroadcastMessage struct {
-	Message   *protocol.Message
-	ExcludeID string // ID клиента, которого нужно исключить из broadcast
+func NewHub() *Hub {
+	return &Hub{events: make(chan hubEvent, 256), clients: make(map[*Client]bool)}
 }
 
-// NewHub создает новый Hub
-func NewHub() *Hub {
-	return &Hub{
-		broadcast:  make(chan *BroadcastMessage, 256),
-		register:   make(chan *Client, 10),
-		unregister: make(chan *Client, 10),
-		clients:    make(map[*Client]bool),
+func (h *Hub) Run() {
+	for event := range h.events {
+		h.handle(event)
 	}
 }
 
-// Run запускает основной цикл Hub
-func (h *Hub) Run() {
-	for {
-		select {
-		case client := <-h.register:
-			h.mu.Lock()
-
-			// Проверяем лимит клиентов
-			if len(h.clients) >= protocol.MaxClients {
-				log.Printf("Max clients reached (%d), rejecting client %s", protocol.MaxClients, client.ID)
-				close(client.Send)
-				h.mu.Unlock()
-				continue
+func (h *Hub) handle(e hubEvent) {
+	c := e.client
+	switch {
+	case e.leave:
+		h.remove(c)
+	case e.message == nil:
+		if len(h.clients) >= protocol.MaxClients {
+			close(c.Send)
+			return
+		}
+		h.clients[c] = true
+		h.count.Add(1)
+		if h.lastClipboard != nil {
+			data, _ := h.lastClipboard.ToJSON()
+			h.enqueue(c, data)
+		}
+	case !h.clients[c]:
+		return
+	case e.message.Type == protocol.TypeClipboardUpdate:
+		if c.ackUpdates {
+			ack := protocol.NewMessage(protocol.TypeClipboardAck, "server", "")
+			ack.Hash = e.message.Hash
+			data, _ := ack.ToJSON()
+			h.enqueue(c, data)
+		}
+		// Deduplicate against the current shared state, including interleaved copies.
+		if h.lastClipboard != nil && h.lastClipboard.Content == e.message.Content {
+			return
+		}
+		h.lastClipboard = e.message
+		data, _ := e.message.ToJSON()
+		for peer := range h.clients {
+			if peer != c {
+				h.enqueue(peer, data)
 			}
+		}
+	default:
+		if e.message.Type == protocol.TypeServerAck {
+			c.ackUpdates = e.message.AckUpdates
+		}
+		data, _ := e.message.ToJSON()
+		h.enqueue(c, data)
+	}
+}
 
-			h.clients[client] = true
-			log.Printf("Client registered: %s (total: %d)", client.ID, len(h.clients))
+func (h *Hub) enqueue(c *Client, data []byte) {
+	select {
+	case c.Send <- data:
+	default:
+		log.Printf("Disconnecting slow client %s", c.ID)
+		h.remove(c)
+	}
+}
 
-			// Отправляем текущее состояние буфера новому клиенту
-			if h.lastClipboard != nil {
-				msg, err := h.lastClipboard.ToJSON()
-				if err == nil {
-					select {
-					case client.Send <- msg:
-					default:
-						log.Printf("Failed to send initial clipboard to client %s", client.ID)
-					}
-				}
-			}
-
-			h.mu.Unlock()
-
-		case client := <-h.unregister:
-			h.mu.Lock()
-			if _, ok := h.clients[client]; ok {
-				delete(h.clients, client)
-				close(client.Send)
-				log.Printf("Client unregistered: %s (total: %d)", client.ID, len(h.clients))
-			}
-			h.mu.Unlock()
-
-		case broadcastMsg := <-h.broadcast:
-			h.mu.Lock()
-
-			// Обновляем последнее состояние буфера
-			if broadcastMsg.Message.Type == protocol.TypeClipboardUpdate {
-				h.lastClipboard = broadcastMsg.Message
-			}
-
-			// Сериализуем сообщение один раз
-			message, err := broadcastMsg.Message.ToJSON()
-			if err != nil {
-				log.Printf("Error serializing message: %v", err)
-				h.mu.Unlock()
-				continue
-			}
-
-			// Отправляем всем клиентам кроме отправителя
-			for client := range h.clients {
-				// Пропускаем клиента-отправителя
-				if client.ID == broadcastMsg.ExcludeID {
-					continue
-				}
-
-				// Проверяем дедупликацию
-				if broadcastMsg.Message.Hash != "" && client.LastHash == broadcastMsg.Message.Hash {
-					continue
-				}
-
-				select {
-				case client.Send <- message:
-					// Обновляем последний хеш клиента
-					if broadcastMsg.Message.Hash != "" {
-						client.LastHash = broadcastMsg.Message.Hash
-					}
-				default:
-					// Канал переполнен, отключаем клиента
-					log.Printf("Client %s send buffer full, disconnecting", client.ID)
-					close(client.Send)
-					delete(h.clients, client)
-				}
-			}
-
-			h.mu.Unlock()
+func (h *Hub) remove(c *Client) {
+	if h.clients[c] {
+		delete(h.clients, c)
+		h.count.Add(-1)
+		close(c.Send)
+		if c.Conn != nil {
+			c.Conn.Close()
 		}
 	}
 }
 
-// ClientCount возвращает количество подключенных клиентов
 func (h *Hub) ClientCount() int {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.clients)
-}
-
-// Broadcast отправляет сообщение всем клиентам
-func (h *Hub) Broadcast(msg *protocol.Message, excludeClientID string) {
-	h.broadcast <- &BroadcastMessage{
-		Message:   msg,
-		ExcludeID: excludeClientID,
-	}
+	return int(h.count.Load())
 }

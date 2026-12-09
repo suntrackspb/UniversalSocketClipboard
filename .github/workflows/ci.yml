@@ -79,7 +79,21 @@ jobs:
           
           echo "✅ All platforms build successfully!"
 
+      - name: Build Windows tray client
+        run: make desktop-windows
+
       - name: Display binary info
         run: |
           echo "📊 Binary sizes (test build):"
           ls -lh /tmp/server-openwrt /tmp/client-* 2>/dev/null || true
+
+
+  desktop-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+      - run: make desktop-macos
+      - run: codesign --verify --strict "bin/OpenWRT Clipboard.app"

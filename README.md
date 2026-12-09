@@ -20,13 +20,17 @@ Universal Socket Clipboard — это централизованный буфе�
 - OpenWRT (роутер): `./build.sh` и `./deploy.sh`, либо ручная загрузка (см. INSTALL_SERVER.md).
 - Linux / Windows: соберите `make server-linux` или `make server-windows`, скопируйте бинарник и запустите `-addr :9090`; на Linux можно настроить systemd (пример юнита в INSTALL_SERVER.md).
 
-> ⚠️ **Только для LAN.** У сервера нет аутентификации и шифрования — держите порт `9090` доступным только из локальной сети (см. [INSTALL_SERVER.md](INSTALL_SERVER.md#-только-для-локальной-сети)).
+**Защита буфера.** Обмен идёт по TLS 1.3 с проверкой сертификатов устройств. Обновите сервер и клиенты, выпустите каждому устройству свой файл `.clipprofile` и импортируйте его через меню. Для CLI используйте `-profile ПУТЬ`. [Настройка и выдача профилей](INSTALL_SERVER.md#защищённое-подключение)
 
-**Клиент:**
+**Клиент с меню для macOS и Windows.** Соберите приложение командой `make desktop-macos` на Mac или `make desktop-windows` для Windows x64. В каталоге `bin` появится `OpenWRT Clipboard.app` или `clipboard-desktop-windows.exe`. Переместите приложение в постоянную папку, откройте двойным щелчком и укажите IP и порт, например `192.168.1.1:9090`. Настройки, время последнего обмена, пауза и автозапуск доступны через значок буфера в строке меню или области уведомлений.
+
+Если раньше вы настроили автозапуск CLI, остановите его и отключите прежнее задание перед переходом на графический клиент. Пауза останавливает обмен в обе стороны. После продолжения клиент начинает со следующего изменения буфера. При обычном переподключении приоритет у последнего текста, скопированного офлайн. Сервер подтверждает получение текста.
+
+**Клиент командной строки:**
 
 ```bash
 # С указанием адреса в параметрах
-clipboard-client -server ws://192.168.1.1:9090/ws
+clipboard-client -server 192.168.1.1:9090
 
 # Или без параметра — адрес берётся из конфиг-файла или значения по умолчанию
 clipboard-client
@@ -50,7 +54,7 @@ make all
 
 - Go 1.21+
 - WebSocket (gorilla/websocket)
-- golang-design/clipboard
+- atotto/clipboard
 
 ### Лицензия
 
@@ -76,13 +80,15 @@ Universal Socket Clipboard is a centralized clipboard for your local network pow
 - OpenWRT: `./build.sh` and `./deploy.sh`, or manual setup (see INSTALL_SERVER.md).
 - Linux / Windows: `make server-linux` or `make server-windows`, then copy and run with `-addr :9090`; on Linux you can use the systemd unit (example in INSTALL_SERVER.md).
 
-> ⚠️ **LAN only.** The server has no authentication or encryption — keep port `9090` reachable from the local network only (see [INSTALL_SERVER.md](INSTALL_SERVER.md#lan-only)).
+**Clipboard security.** TLS 1.3 protects the connection. Each device verifies the server and presents its own certificate. Upgrade the server and clients, then issue and import a separate `.clipprofile` for each device. The CLI accepts `-profile PATH`. [Setup and enrollment](INSTALL_SERVER.md#secure-connections)
 
-**Client:**
+**Menu bar and tray app for macOS and Windows.** Build with `make desktop-macos` on a Mac or `make desktop-windows` for Windows x64. Move the app from `bin` to a permanent folder, double-click it and enter the server IP and port, for example `192.168.1.1:9090`. Its menu includes connection status, last transfer time, pause, settings and launch at login. Stop any previous CLI instance and disable its startup task before switching. On resume, synchronization starts with the next change. On reconnect, the latest offline copy takes priority. The server acknowledges writes.
+
+**Command-line client:**
 
 ```bash
 # With server URL on the command line
-clipboard-client -server ws://192.168.1.1:9090/ws
+clipboard-client -server 192.168.1.1:9090
 
 # Or without — URL is read from config file or default
 clipboard-client
@@ -106,7 +112,7 @@ make all
 
 - Go 1.21+
 - WebSocket (gorilla/websocket)
-- golang-design/clipboard
+- atotto/clipboard
 
 ### License
 

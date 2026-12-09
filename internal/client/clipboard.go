@@ -1,149 +1,124 @@
 package client
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	goclipboard "github.com/atotto/clipboard"
+	"github.com/denisuvarov/openwrt-clipboard/internal/protocol"
 )
 
-// ClipboardMonitor отслеживает изменения буфера обмена
+// mu serializes clipboard I/O and its corresponding baseline update.
 type ClipboardMonitor struct {
+	mu           sync.Mutex
 	lastHash     string
-	onChange     func(content string)
-	pollInterval time.Duration
+	initialized  bool
+	lastError    error
+	lastReceived time.Time
+	retryWrite   *string
+	onChange     func(string)
+	read         func() (string, error)
+	write        func(string) error
 	stopChan     chan struct{}
+	wg           sync.WaitGroup
 	debug        bool
 }
 
-// NewClipboardMonitor создает новый монитор буфера обмена
-func NewClipboardMonitor(debug bool, onChange func(content string)) *ClipboardMonitor {
-	return &ClipboardMonitor{
-		onChange:     onChange,
-		pollInterval: 500 * time.Millisecond,
-		stopChan:     make(chan struct{}),
-		debug:        debug,
+func NewClipboardMonitor(debug bool, onChange func(string)) *ClipboardMonitor {
+	return &ClipboardMonitor{onChange: onChange, read: goclipboard.ReadAll,
+		write: goclipboard.WriteAll, stopChan: make(chan struct{}), debug: debug}
+}
+
+func (m *ClipboardMonitor) Start() {
+	m.checkClipboard()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		tick := time.NewTicker(500 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				m.checkClipboard()
+			case <-m.stopChan:
+				return
+			}
+		}
+	}()
+}
+
+func (m *ClipboardMonitor) checkClipboard() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pollLocked()
+}
+
+func (m *ClipboardMonitor) pollLocked() {
+	content, err := m.read()
+	if err != nil {
+		m.recordError(err)
+		return
+	}
+	first := !m.initialized
+	m.initialized = true
+	var hash string
+	if len(content) > 0 && len(content) <= protocol.MaxContentSize && !isFilePath(content) {
+		hash = protocol.ComputeHash(content)
+	}
+	if hash == m.lastHash && m.retryWrite != nil {
+		m.writeLocked(*m.retryWrite)
+		return
+	}
+	m.recordError(nil)
+	if hash == m.lastHash {
+		return
+	}
+	m.retryWrite = nil
+	m.lastHash = hash
+	if !first && hash != "" && m.onChange != nil {
+		m.onChange(content)
 	}
 }
 
-// Start запускает мониторинг буфера обмена
-func (m *ClipboardMonitor) Start() error {
-	if m.debug {
-		log.Printf("Clipboard monitor started, polling every %v", m.pollInterval)
-	}
-
-	// Получаем текущее содержимое
-	m.updateLastHash()
-
-	// Запускаем мониторинг в фоне
-	go m.monitorLoop()
-
-	return nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-// monitorLoop основной цикл мониторинга
-func (m *ClipboardMonitor) monitorLoop() {
-	ticker := time.NewTicker(m.pollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			m.checkClipboard()
-		case <-m.stopChan:
+// Check for an offline copy made between the last poll and the handshake.
+func (m *ClipboardMonitor) apply(content string, snapshot bool, hasPending func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if snapshot {
+		m.pollLocked()
+		if hasPending() {
 			return
 		}
 	}
+	m.writeLocked(content)
 }
 
-// checkClipboard проверяет изменения в буфере обмена
-func (m *ClipboardMonitor) checkClipboard() {
-	content, err := goclipboard.ReadAll()
+func (m *ClipboardMonitor) writeLocked(content string) {
+	err := m.write(content)
+	m.recordError(err)
 	if err != nil {
-		if m.debug {
-			log.Printf("Failed to read clipboard: %v", err)
-		}
+		m.retryWrite = &content
 		return
 	}
-	if len(content) == 0 {
-		return
-	}
-
-	// Игнорируем пути к файлам
-	if isFilePath(content) {
-		return
-	}
-
-	// Вычисляем хеш
-	hash := computeHash(content)
-
-	// Проверяем изменения
-	if hash != m.lastHash {
-		m.lastHash = hash
-		if m.debug {
-			log.Printf("Local clipboard changed (hash: %s, size: %d bytes)", hash[:min(8, len(hash))], len(content))
-		}
-
-		// Вызываем коллбек
-		if m.onChange != nil {
-			m.onChange(content)
-		}
-	}
+	m.retryWrite = nil
+	m.initialized = true
+	m.lastHash = protocol.ComputeHash(content)
+	m.lastReceived = time.Now()
 }
 
-// updateLastHash обновляет последний хеш без вызова коллбека
-func (m *ClipboardMonitor) updateLastHash() {
-	text, err := goclipboard.ReadAll()
-	if err != nil {
-		return
+func (m *ClipboardMonitor) recordError(err error) {
+	if m.debug && err != nil && m.lastError == nil {
+		log.Printf("Clipboard unavailable: %v", err)
 	}
-	if len(text) == 0 {
-		return
-	}
-
-	// Игнорируем пути к файлам
-	if isFilePath(text) {
-		return
-	}
-
-	m.lastHash = computeHash(text)
+	m.lastError = err
 }
 
-// SetClipboard устанавливает содержимое буфера обмена
-func (m *ClipboardMonitor) SetClipboard(content string) error {
-	// Обновляем хеш перед установкой, чтобы избежать петли
-	m.lastHash = computeHash(content)
-
-	if m.debug {
-		log.Printf("Clipboard updated from server (size: %d bytes)", len(content))
-	}
-	err := goclipboard.WriteAll(content)
-	if err != nil {
-		if m.debug {
-			log.Printf("Failed to write clipboard: %v", err)
-		}
-		return err
-	}
-
-	return nil
-}
-
-// Stop останавливает мониторинг
 func (m *ClipboardMonitor) Stop() {
 	close(m.stopChan)
-	if m.debug {
-		log.Printf("Clipboard monitor stopped")
-	}
+	m.wg.Wait()
 }
 
 // isFilePath проверяет является ли строка путем к файлу
@@ -176,22 +151,4 @@ func isFilePath(text string) bool {
 	}
 
 	return false
-}
-
-// computeHash вычисляет хеш строки
-func computeHash(data string) string {
-	// Простой FNV-1a hash
-	const (
-		offset64 = 14695981039346656037
-		prime64  = 1099511628211
-	)
-
-	hash := uint64(offset64)
-	for i := 0; i < len(data); i++ {
-		hash ^= uint64(data[i])
-		hash *= prime64
-	}
-
-	// Преобразуем в hex строку
-	return fmt.Sprintf("%016x", hash)
 }

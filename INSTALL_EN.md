@@ -2,9 +2,13 @@
 
 Instructions for installing the client as a system service so it starts automatically on boot or wake.
 
+## Desktop app for macOS and Windows
+
+Build with `make desktop-macos` on a Mac or `make desktop-windows` for Windows x64. Releases that include the desktop client provide separate `clipboard-desktop-*.zip` archives. Extract the app to a permanent folder, double-click it and enter the IP and port, for example `192.168.1.1:9090`. Import the `.clipprofile` issued for this device. The CLI accepts `-profile PATH` or reads `device.clipprofile` next to the config. [Profile enrollment and revocation](INSTALL_SERVER.md#secure-connections). The clipboard icon provides settings, pause and launch at login. When migrating from the CLI, stop the old client and disable its LaunchAgent or Windows scheduled task first.
+
 ## Configuration file
 
-You can omit the server URL from the command line and set it in a config file. If `-server` is not passed, the client looks for the config file and reads the URL from it; otherwise it uses the default `ws://192.168.1.1:9090/ws`.
+You can omit the server URL from the command line and set it in a config file. If `-server` is not passed, the client looks for the config file and reads the URL from it; otherwise it uses the default `wss://192.168.1.1:9090/ws`.
 
 **Config file location by OS:**
 
@@ -18,10 +22,22 @@ You can omit the server URL from the command line and set it in a config file. I
 
 ```
 # WebSocket server URL
-server=ws://192.168.1.1:9090/ws
+server=192.168.1.1:9090
 ```
 
 The `-server` command-line flag overrides the config file.
+
+## Linux desktop session autostart
+
+For a client installed at `/usr/local/bin/clipboard-client`, create `~/.config/autostart/clipboard-client.desktop` with the contents below. If you set `XDG_CONFIG_HOME`, use its `autostart` directory. At the next graphical login the client inherits the session display environment and reads its server URL from the usual config. If you enabled the system service below, disable it first with `sudo systemctl disable --now clipboard-client`.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenWRT Clipboard
+Exec=/usr/local/bin/clipboard-client
+Terminal=false
+```
 
 ## Linux (systemd)
 
@@ -50,9 +66,9 @@ Type=simple
 User=YOUR_USERNAME
 Environment="DISPLAY=:0"
 Environment="XAUTHORITY=/home/YOUR_USERNAME/.Xauthority"
-ExecStart=/usr/local/bin/clipboard-client -server ws://192.168.1.1:9090/ws
+ExecStart=/usr/local/bin/clipboard-client -server wss://192.168.1.1:9090/ws
 # For debugging add -debug:
-# ExecStart=/usr/local/bin/clipboard-client -server ws://192.168.1.1:9090/ws -debug
+# ExecStart=/usr/local/bin/clipboard-client -server wss://192.168.1.1:9090/ws -debug
 Restart=always
 RestartSec=5
 
@@ -113,7 +129,7 @@ sudo chmod +x /usr/local/bin/clipboard-client
     <array>
         <string>/usr/local/bin/clipboard-client</string>
         <string>-server</string>
-        <string>ws://192.168.1.1:9090/ws</string>
+        <string>wss://192.168.1.1:9090/ws</string>
         <!-- For debugging uncomment the next line: -->
         <!-- <string>-debug</string> -->
     </array>
@@ -167,7 +183,7 @@ rm ~/Library/LaunchAgents/com.clipboard.client.plist
 
 **Via PowerShell (run as Administrator):**
 ```powershell
-$action = New-ScheduledTaskAction -Execute "C:\Program Files\clipboard-client\clipboard-client-windows.exe" -Argument "-server ws://192.168.1.1:9090/ws"
+$action = New-ScheduledTaskAction -Execute "C:\Program Files\clipboard-client\clipboard-client-windows.exe" -Argument "-server wss://192.168.1.1:9090/ws"
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -185,8 +201,8 @@ Register-ScheduledTask -TaskName "ClipboardClient" -Action $action -Trigger $tri
    - New → "At log on"
 5. **Actions:**
    - New → Program: `C:\Program Files\clipboard-client\clipboard-client-windows.exe`
-   - Arguments: `-server ws://192.168.1.1:9090/ws`
-   - For debugging: `-server ws://192.168.1.1:9090/ws -debug`
+   - Arguments: `-server wss://192.168.1.1:9090/ws`
+   - For debugging: `-server wss://192.168.1.1:9090/ws -debug`
 6. **Conditions:**
    - Uncheck "Start the task only if the computer is on AC power"
 7. **Settings:**
@@ -222,7 +238,7 @@ By default the client runs quietly and does not log connection errors or reconne
 To enable verbose logging, use the `-debug` flag:
 
 ```bash
-clipboard-client -server ws://192.168.1.1:9090/ws -debug
+clipboard-client -server wss://192.168.1.1:9090/ws -debug
 ```
 
 **Without `-debug`:**
@@ -250,7 +266,7 @@ sudo systemctl edit clipboard-client
 Add:
 ```ini
 [Service]
-Environment="SERVER_URL=ws://192.168.1.1:9090/ws"
+Environment="SERVER_URL=wss://192.168.1.1:9090/ws"
 ExecStart=
 ExecStart=/usr/local/bin/clipboard-client -server ${SERVER_URL}
 ```

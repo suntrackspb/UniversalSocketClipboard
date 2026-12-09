@@ -2,9 +2,13 @@
 
 Инструкции по установке клиента как системного сервиса для автоматического запуска при включении/пробуждении системы.
 
+## Графический клиент для macOS и Windows
+
+Соберите приложение через `make desktop-macos` на Mac или `make desktop-windows` для Windows x64. В релизах с графическим клиентом приложения упакованы в отдельные архивы `clipboard-desktop-*.zip`. Распакуйте приложение в постоянную папку, откройте его и введите IP и порт, например `192.168.1.1:9090`. Выберите файл `.clipprofile`, выпущенный именно для этого устройства. CLI принимает путь через `-profile` или читает `device.clipprofile` рядом с конфигом. [Выдача и отзыв профилей](INSTALL_SERVER.md#защищённое-подключение). Значок буфера открывает настройки, паузу и переключатель «Запускать при входе». При переходе со старого клиента сначала остановите его и отключите созданный для него LaunchAgent или задание Windows.
+
 ## Конфигурационный файл
 
-Адрес сервера можно не передавать в параметрах, а указать в файле конфигурации. Если при запуске не указан `-server`, клиент ищет файл конфига и при наличии считывает оттуда URL; иначе используется значение по умолчанию `ws://192.168.1.1:9090/ws`.
+Адрес сервера можно не передавать в параметрах, а указать в файле конфигурации. Если при запуске не указан `-server`, клиент ищет файл конфига и при наличии считывает оттуда URL; иначе используется значение по умолчанию `wss://192.168.1.1:9090/ws`.
 
 **Расположение файла конфига по ОС:**
 
@@ -18,10 +22,22 @@
 
 ```
 # WebSocket-адрес сервера
-server=ws://192.168.1.1:9090/ws
+server=192.168.1.1:9090
 ```
 
 Параметр `-server` в командной строке имеет приоритет над конфигом.
+
+## Linux — запуск при входе в графический сеанс
+
+Для клиента, установленного в `/usr/local/bin/clipboard-client`, создайте файл `~/.config/autostart/clipboard-client.desktop` со следующим содержимым. Если задан `XDG_CONFIG_HOME`, используйте его каталог `autostart`. Клиент запустится при следующем входе с настройками дисплея своего сеанса. Адрес сервера читается из обычного конфига. Если была включена системная служба из следующего раздела, предварительно остановите её командой `sudo systemctl disable --now clipboard-client`.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenWRT Clipboard
+Exec=/usr/local/bin/clipboard-client
+Terminal=false
+```
 
 ## Linux (systemd)
 
@@ -50,9 +66,9 @@ Type=simple
 User=YOUR_USERNAME
 Environment="DISPLAY=:0"
 Environment="XAUTHORITY=/home/YOUR_USERNAME/.Xauthority"
-ExecStart=/usr/local/bin/clipboard-client -server ws://192.168.1.1:9090/ws
+ExecStart=/usr/local/bin/clipboard-client -server wss://192.168.1.1:9090/ws
 # Для отладки добавьте -debug:
-# ExecStart=/usr/local/bin/clipboard-client -server ws://192.168.1.1:9090/ws -debug
+# ExecStart=/usr/local/bin/clipboard-client -server wss://192.168.1.1:9090/ws -debug
 Restart=always
 RestartSec=5
 
@@ -113,7 +129,7 @@ sudo chmod +x /usr/local/bin/clipboard-client
     <array>
         <string>/usr/local/bin/clipboard-client</string>
         <string>-server</string>
-        <string>ws://192.168.1.1:9090/ws</string>
+        <string>wss://192.168.1.1:9090/ws</string>
         <!-- Для отладки раскомментируйте следующую строку: -->
         <!-- <string>-debug</string> -->
     </array>
@@ -167,7 +183,7 @@ rm ~/Library/LaunchAgents/com.clipboard.client.plist
 
 **Через PowerShell (от имени администратора):**
 ```powershell
-$action = New-ScheduledTaskAction -Execute "C:\Program Files\clipboard-client\clipboard-client-windows.exe" -Argument "-server ws://192.168.1.1:9090/ws"
+$action = New-ScheduledTaskAction -Execute "C:\Program Files\clipboard-client\clipboard-client-windows.exe" -Argument "-server wss://192.168.1.1:9090/ws"
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -185,8 +201,8 @@ Register-ScheduledTask -TaskName "ClipboardClient" -Action $action -Trigger $tri
    - New → `При входе в систему` (At log on)
 5. **Actions:**
    - New → Program: `C:\Program Files\clipboard-client\clipboard-client-windows.exe`
-   - Arguments: `-server ws://192.168.1.1:9090/ws`
-   - Для отладки: `-server ws://192.168.1.1:9090/ws -debug`
+   - Arguments: `-server wss://192.168.1.1:9090/ws`
+   - Для отладки: `-server wss://192.168.1.1:9090/ws -debug`
 6. **Conditions:**
    - Снять галочку "Запускать задачу только при питании от электросети"
 7. **Settings:**
@@ -222,7 +238,7 @@ Unregister-ScheduledTask -TaskName "ClipboardClient" -Confirm:$false
 Для включения подробного логирования используйте флаг `-debug`:
 
 ```bash
-clipboard-client -server ws://192.168.1.1:9090/ws -debug
+clipboard-client -server wss://192.168.1.1:9090/ws -debug
 ```
 
 **Без `-debug`:**
@@ -250,7 +266,7 @@ sudo systemctl edit clipboard-client
 Добавить:
 ```ini
 [Service]
-Environment="SERVER_URL=ws://192.168.1.1:9090/ws"
+Environment="SERVER_URL=wss://192.168.1.1:9090/ws"
 ExecStart=
 ExecStart=/usr/local/bin/clipboard-client -server ${SERVER_URL}
 ```

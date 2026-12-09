@@ -1,6 +1,8 @@
 package client
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,6 +53,12 @@ func (e *echoServer) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		msg, err := protocol.FromJSON(data)
 		if err != nil {
+			continue
+		}
+		if msg.Type == protocol.TypeClientHello {
+			if err := conn.WriteJSON(protocol.NewMessage(protocol.TypeServerAck, "server", "connected")); err != nil {
+				return
+			}
 			continue
 		}
 		if msg.Type != protocol.TypeClipboardUpdate {
@@ -125,11 +133,11 @@ func recvContent(t *testing.T, ch <-chan *protocol.Message, want string, d time.
 // Полный цикл после разрыва: обе помпы (чтение и запись) должны ожить.
 func TestReconnectRestoresBothDirections(t *testing.T) {
 	es := &echoServer{}
-	srv := httptest.NewServer(http.HandlerFunc(es.handler))
+	srv := httptest.NewTLSServer(http.HandlerFunc(es.handler))
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
 
-	c := NewWSClient(wsURL, "tester", false)
+	c := NewWSClient(wsURL, "tester", false, testTLS(srv))
 	c.reconnectDelay = 50 * time.Millisecond
 	c.Start()
 	defer c.Close()
@@ -153,11 +161,11 @@ func TestReconnectRestoresBothDirections(t *testing.T) {
 // Первые попытки подключения проваливаются - клиент не сдаётся и в итоге синхронизирует.
 func TestRetriesUntilServerAccepts(t *testing.T) {
 	es := &echoServer{failN: 3}
-	srv := httptest.NewServer(http.HandlerFunc(es.handler))
+	srv := httptest.NewTLSServer(http.HandlerFunc(es.handler))
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
 
-	c := NewWSClient(wsURL, "tester", false)
+	c := NewWSClient(wsURL, "tester", false, testTLS(srv))
 	c.reconnectDelay = 50 * time.Millisecond
 	c.Start()
 	defer c.Close()
@@ -171,11 +179,11 @@ func TestRetriesUntilServerAccepts(t *testing.T) {
 // Close останавливает супервайзер: новых подключений после Close нет.
 func TestCloseStopsSupervisor(t *testing.T) {
 	es := &echoServer{}
-	srv := httptest.NewServer(http.HandlerFunc(es.handler))
+	srv := httptest.NewTLSServer(http.HandlerFunc(es.handler))
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
 
-	c := NewWSClient(wsURL, "tester", false)
+	c := NewWSClient(wsURL, "tester", false, testTLS(srv))
 	c.reconnectDelay = 20 * time.Millisecond
 	c.Start()
 	waitFor(t, 5*time.Second, func() bool { return c.currentConn() != nil })
@@ -187,4 +195,10 @@ func TestCloseStopsSupervisor(t *testing.T) {
 	if after := atomic.LoadInt32(&es.conns); after != before {
 		t.Fatalf("supervisor kept reconnecting after Close: %d -> %d", before, after)
 	}
+}
+
+func testTLS(srv *httptest.Server) *tls.Config {
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	return &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
 }

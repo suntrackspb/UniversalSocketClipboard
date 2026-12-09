@@ -4,7 +4,7 @@
 
 SERVICE_NAME="clipboard-client"
 BINARY_PATH="/usr/local/bin/clipboard-client"
-SERVER_URL="${SERVER_URL:-ws://192.168.1.1:9090/ws}"
+SERVER_URL="${SERVER_URL:-192.168.1.1:9090}"
 
 echo "🔧 Установка clipboard-client как systemd сервис"
 echo "================================================"

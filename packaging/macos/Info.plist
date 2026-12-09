@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <key>CFBundleName</key><string>OpenWRT Clipboard</string>
+    <key>CFBundleIdentifier</key><string>com.universalsocketclipboard.desktop</string>
+    <key>CFBundleExecutable</key><string>clipboard-desktop</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSUIElement</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>Синхронизация буфера обмена с вашим сервером.</string>
+</dict></plist>

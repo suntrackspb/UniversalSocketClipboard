@@ -82,6 +82,9 @@ jobs:
             -o bin/clipboard-client-windows.exe \
             ./cmd/client
 
+      - name: Build Windows tray client
+        run: make desktop-windows
+
       - name: Build Client (Linux x64)
         run: |
           GOOS=linux GOARCH=amd64 go build \
@@ -122,6 +125,7 @@ jobs:
           zip clipboard-server-windows-${{ steps.version.outputs.VERSION }}.zip clipboard-server-windows.exe
           
           # Windows
+          zip clipboard-desktop-windows-${{ steps.version.outputs.VERSION }}.zip clipboard-desktop-windows.exe
           zip clipboard-client-windows-${{ steps.version.outputs.VERSION }}.zip clipboard-client-windows.exe
           
           # Linux
@@ -189,6 +193,15 @@ jobs:
             -o bin/clipboard-client-macos-amd64 \
             ./cmd/client
 
+      - name: Package macOS menu bar apps
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          for arch in arm64 amd64; do
+            GOARCH="$arch" make desktop-macos
+            ditto -c -k --keepParent "bin/OpenWRT Clipboard.app" "bin/clipboard-desktop-macos-$arch-$RELEASE_VERSION.zip"
+          done
+
       - name: Create macOS archives
         run: |
           cd bin
@@ -200,6 +213,7 @@ jobs:
         with:
           name: binaries-macos
           path: |
+            bin/clipboard-desktop-macos-*.zip
             bin/clipboard-client-macos-arm64
             bin/clipboard-client-macos-amd64
             bin/*.tar.gz
@@ -259,6 +273,7 @@ jobs:
           - `clipboard-server-windows-${{ steps.version.outputs.VERSION }}.zip` - для Windows (x64): серверы и рабочие станции
           
           ### Клиенты
+          - `clipboard-desktop-*.zip` — графические клиенты для macOS и Windows, с настройками и автозапуском в меню.
           - `clipboard-client-windows-${{ steps.version.outputs.VERSION }}.zip` - для Windows 10/11 (x64)
           - `clipboard-client-linux-${{ steps.version.outputs.VERSION }}.tar.gz` - для Linux (x64)
           - `clipboard-client-macos-arm64-${{ steps.version.outputs.VERSION }}.tar.gz` - для macOS (Apple Silicon)
@@ -266,6 +281,8 @@ jobs:
           
           ## 🚀 Быстрый старт
           
+          Сервер и клиенты используют TLS 1.3. Перед запуском сервера выполните `clipboard-server -init-tls АДРЕС_СЕРВЕРА`, затем `clipboard-server -pair mac.clipprofile` для каждого устройства с отдельным именем файла. Во всех трёх командах укажите одинаковый постоянный `-tls-dir`. Импортируйте профиль через меню или положите его под именем `device.clipprofile` рядом с конфигом CLI. Подробности и команды для роутера есть в INSTALL_SERVER.md.
+
           ### 1. Установка сервера
           
           #### OpenWRT (роутер)
@@ -281,7 +298,10 @@ jobs:
           # Запустить на роутере
           ssh root@192.168.1.1
           chmod +x /tmp/clipboard-server
-          /tmp/clipboard-server -addr :9090
+          # Первичная настройка для этого адреса
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090
           ```
           
           #### Linux (x64)
@@ -305,7 +325,7 @@ jobs:
           #### Windows
           ```cmd
           # Распаковать ZIP
-          # Запустить: clipboard-client-windows.exe -server ws://192.168.1.1:9090/ws
+          # Запустить: clipboard-client-windows.exe -server 192.168.1.1:9090
           ```
           
           #### Linux
@@ -313,7 +333,7 @@ jobs:
           tar -xzf clipboard-client-linux-${{ steps.version.outputs.VERSION }}.tar.gz
           sudo mv clipboard-client-linux /usr/local/bin/clipboard-client
           sudo chmod +x /usr/local/bin/clipboard-client
-          clipboard-client -server ws://192.168.1.1:9090/ws
+          clipboard-client -server 192.168.1.1:9090
           ```
           
           #### macOS
@@ -327,7 +347,7 @@ jobs:
           sudo mv clipboard-client-macos-amd64 /usr/local/bin/clipboard-client
           
           sudo chmod +x /usr/local/bin/clipboard-client
-          clipboard-client -server ws://192.168.1.1:9090/ws
+          clipboard-client -server 192.168.1.1:9090
           ```
           
           ## 📚 Документация
