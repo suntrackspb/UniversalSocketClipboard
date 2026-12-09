@@ -1,8 +1,11 @@
 package server
 
 import (
+	"github.com/denisuvarov/openwrt-clipboard/internal/pairing"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,22 +15,43 @@ import (
 )
 
 // newTestServer поднимает hub + httptest-сервер с /ws.
-func newTestServer(t *testing.T) (string, func()) {
+func newTestServer(t *testing.T) (string, *websocket.Dialer, func()) {
 	t.Helper()
 	hub := NewHub()
 	go hub.Run()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		HandleWebSocket(hub, w, r)
 	}))
 
+	dir := t.TempDir()
+	if err := pairing.Init(dir, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "client.clipprofile")
+	if err := pairing.Issue(dir, path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pairing.ClientTLS(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.TLS, err = pairing.ServerTLS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.StartTLS()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
-	return wsURL, srv.Close
+	return wsURL, &websocket.Dialer{TLSClientConfig: cfg}, srv.Close
 }
 
-func dialTest(t *testing.T, wsURL string) *websocket.Conn {
+func dialTest(t *testing.T, wsURL string, dialer *websocket.Dialer) *websocket.Conn {
 	t.Helper()
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	conn, _, err := dialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -36,13 +60,13 @@ func dialTest(t *testing.T, wsURL string) *websocket.Conn {
 
 // Регрессия: clipboard_update с пустым hash раньше ронял сервер на msg.Hash[:8].
 func TestServerSurvivesEmptyHash(t *testing.T) {
-	wsURL, stop := newTestServer(t)
+	wsURL, dialer, stop := newTestServer(t)
 	defer stop()
 
-	victim := dialTest(t, wsURL)
+	victim := dialTest(t, wsURL, dialer)
 	defer victim.Close()
 
-	attacker := dialTest(t, wsURL)
+	attacker := dialTest(t, wsURL, dialer)
 	defer attacker.Close()
 
 	// Сообщение без hash и без content.

@@ -85,7 +85,7 @@ func LoadServerURL() (string, bool) {
 	return "", false
 }
 
-// ParseServerAddress expands host:port and preserves explicit WebSocket URLs verbatim.
+// ParseServerAddress expands host:port and upgrades legacy ws URLs to TLS.
 func ParseServerAddress(input string) (string, error) {
 	address := strings.TrimSpace(input)
 	invalid := errors.New("Укажите IP и порт, например 192.168.1.1:9090")
@@ -98,18 +98,23 @@ func ParseServerAddress(input string) (string, error) {
 		if err != nil || n == 0 {
 			return "", invalid
 		}
-		address = "ws://" + address + "/ws"
+		address = "wss://" + address + "/ws"
 	}
 	u, err := url.ParseRequestURI(address)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || strings.ContainsAny(address, "\r\n#") {
 		return "", invalid
+	}
+	// Upgrade existing configuration on read. Never retry with plaintext.
+	if u.Scheme == "ws" {
+		u.Scheme = "wss"
+		address = u.String()
 	}
 	return address, nil
 }
 
 // DisplayServerAddress shortens a URL only when the shorthand round-trips exactly.
 func DisplayServerAddress(address string) string {
-	short := strings.TrimSuffix(strings.TrimPrefix(address, "ws://"), "/ws")
+	short := strings.TrimSuffix(strings.TrimPrefix(address, "wss://"), "/ws")
 	if full, err := ParseServerAddress(short); err == nil && full == address {
 		return short
 	}

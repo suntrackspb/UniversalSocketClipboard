@@ -3,7 +3,10 @@
 package main
 
 import (
+	"crypto/tls"
 	_ "embed"
+	"errors"
+	"os"
 	"time"
 
 	"github.com/denisuvarov/openwrt-clipboard/internal/client"
@@ -40,6 +43,7 @@ func menu(reopen <-chan struct{}) {
 	systray.AddSeparator()
 	pause := systray.AddMenuItem("Приостановить", "")
 	settings := systray.AddMenuItem("Адрес сервера…", "")
+	profileItem := systray.AddMenuItem("Импортировать профиль устройства…", "")
 	auto, err := loginEnabled()
 	login := systray.AddMenuItemCheckbox("Запускать при входе", "", auto)
 	if err != nil {
@@ -60,10 +64,21 @@ func menu(reopen <-chan struct{}) {
 	} else {
 		address = client.DefaultServerURL
 	}
+	var credentials *tls.Config
+	path, err := client.ProfilePath()
+	if err == nil {
+		credentials, err = client.LoadProfile(path)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		showError(err)
+	}
 	var session *client.Session
 	var lastState, lastExchange string
 	start := func(skipSnapshot bool) {
-		session = client.StartSession(address, "", false, skipSnapshot)
+		if credentials != nil && configured {
+			session = client.StartSession(address, "", false, skipSnapshot, credentials)
+			pause.Enable()
+		}
 	}
 	configure := func() {
 		value := client.DisplayServerAddress(address)
@@ -90,7 +105,6 @@ func menu(reopen <-chan struct{}) {
 			changed := normalized != address
 			address, configured = normalized, true
 			if firstSetup {
-				pause.Enable()
 				start(false)
 			} else if changed && session != nil {
 				session.Stop()
@@ -99,26 +113,58 @@ func menu(reopen <-chan struct{}) {
 			return
 		}
 	}
+	importProfile := func() {
+		source, err := pickProfile()
+		if err != nil {
+			showError(err)
+			return
+		}
+		if source == "" {
+			return
+		}
+		cfg, err := client.ImportProfile(source)
+		if err != nil {
+			showError(err)
+			return
+		}
+		wasPaused := credentials != nil && session == nil
+		if session != nil {
+			session.Stop()
+			session = nil
+		}
+		credentials = cfg
+		if !wasPaused {
+			start(false)
+		}
+	}
+	pause.Disable()
 	if configured {
 		start(false)
 	} else {
-		pause.Disable()
 		configure()
+	}
+	if configured && credentials == nil {
+		importProfile()
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		label := "На паузе"
+		if credentials == nil {
+			label = "Нужен профиль устройства"
+		}
 		if !configured {
 			label = "Укажите адрес сервера"
 		}
 		if session != nil {
 			s := session.Status()
 			switch {
+			case s.SecurityIssue != "":
+				label = s.SecurityIssue
 			case s.ClipboardError != nil:
 				label = "Буфер обмена недоступен"
 			case s.Connected:
-				label = "Подключено"
+				label = "Защищённое подключение"
 			case s.Retrying:
 				label = "Переподключение…"
 			default:
@@ -156,6 +202,8 @@ func menu(reopen <-chan struct{}) {
 			configure()
 		case <-settings.ClickedCh:
 			configure()
+		case <-profileItem.ClickedCh:
+			importProfile()
 		case <-login.ClickedCh:
 			if err := setLogin(!login.Checked()); err != nil {
 				showError(err)

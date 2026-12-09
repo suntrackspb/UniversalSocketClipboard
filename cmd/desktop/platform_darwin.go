@@ -3,6 +3,7 @@ package main
 /*
 #cgo LDFLAGS: -framework Cocoa
 #include <stdlib.h>
+char* chooseProfile(void);
 char* promptAddress(const char*);
 void alertError(const char*);
 void enableReopen(void);
@@ -119,4 +120,13 @@ func setLogin(enable bool) error {
 <key>ProgramArguments</key><array><string>` + path.String() + `</string></array>
 <key>LimitLoadToSessionType</key><string>Aqua</string><key>RunAtLoad</key><true/></dict></plist>`
 	return os.WriteFile(p, []byte(doc), 0600)
+}
+
+func pickProfile() (string, error) {
+	out := C.chooseProfile()
+	if out == nil {
+		return "", nil
+	}
+	defer C.free(unsafe.Pointer(out))
+	return C.GoString(out), nil
 }

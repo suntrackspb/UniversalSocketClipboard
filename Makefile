@@ -203,12 +203,14 @@ deploy-server-windows: server-windows
 # Запуск сервера локально для тестирования
 run-server: local-server
 	@echo "$(YELLOW)Запуск сервера локально...$(NC)"
-	@$(BIN_DIR)/clipboard-server
+	@if [ ! -f "$(BIN_DIR)/clipboard-tls/server.pem" ]; then $(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls" -init-tls localhost; fi
+	@if [ ! -f "$(BIN_DIR)/local.clipprofile" ]; then $(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls" -pair "$(BIN_DIR)/local.clipprofile"; fi
+	@$(BIN_DIR)/clipboard-server -tls-dir "$(BIN_DIR)/clipboard-tls"
 
 # Запуск клиента локально для тестирования
 run-client: local-client
 	@echo "$(YELLOW)Запуск клиента локально...$(NC)"
-	@$(BIN_DIR)/clipboard-client -server ws://localhost:9090/ws
+	@$(BIN_DIR)/clipboard-client -server localhost:9090 -profile "$(BIN_DIR)/local.clipprofile"
 
 .PHONY: desktop-macos desktop-windows
 MAC_APP := $(BIN_DIR)/OpenWRT Clipboard.app

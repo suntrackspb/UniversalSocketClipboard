@@ -281,6 +281,8 @@ jobs:
           
           ## 🚀 Быстрый старт
           
+          Сервер и клиенты используют TLS 1.3. Перед запуском сервера выполните `clipboard-server -init-tls АДРЕС_СЕРВЕРА`, затем `clipboard-server -pair mac.clipprofile` для каждого устройства с отдельным именем файла. Во всех трёх командах укажите одинаковый постоянный `-tls-dir`. Импортируйте профиль через меню или положите его под именем `device.clipprofile` рядом с конфигом CLI. Подробности и команды для роутера есть в INSTALL_SERVER.md.
+
           ### 1. Установка сервера
           
           #### OpenWRT (роутер)
@@ -296,7 +298,10 @@ jobs:
           # Запустить на роутере
           ssh root@192.168.1.1
           chmod +x /tmp/clipboard-server
-          /tmp/clipboard-server -addr :9090
+          # Первичная настройка для этого адреса
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
+          /tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090
           ```
           
           #### Linux (x64)
@@ -320,7 +325,7 @@ jobs:
           #### Windows
           ```cmd
           # Распаковать ZIP
-          # Запустить: clipboard-client-windows.exe -server ws://192.168.1.1:9090/ws
+          # Запустить: clipboard-client-windows.exe -server 192.168.1.1:9090
           ```
           
           #### Linux
@@ -328,7 +333,7 @@ jobs:
           tar -xzf clipboard-client-linux-${{ steps.version.outputs.VERSION }}.tar.gz
           sudo mv clipboard-client-linux /usr/local/bin/clipboard-client
           sudo chmod +x /usr/local/bin/clipboard-client
-          clipboard-client -server ws://192.168.1.1:9090/ws
+          clipboard-client -server 192.168.1.1:9090
           ```
           
           #### macOS
@@ -342,7 +347,7 @@ jobs:
           sudo mv clipboard-client-macos-amd64 /usr/local/bin/clipboard-client
           
           sudo chmod +x /usr/local/bin/clipboard-client
-          clipboard-client -server ws://192.168.1.1:9090/ws
+          clipboard-client -server 192.168.1.1:9090
           ```
           
           ## 📚 Документация

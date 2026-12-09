@@ -51,3 +51,15 @@ void alertError(const char *text) {
         [alert release];
     });
 }
+
+char *chooseProfile(void) {
+    __block char *result = NULL;
+    onMain(^{
+        [NSApp activateIgnoringOtherApps:YES];
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.title = @"Открыть профиль устройства";
+        panel.allowedFileTypes = @[@"clipprofile"];
+        if ([panel runModal] == NSModalResponseOK) result = strdup(panel.URL.fileSystemRepresentation);
+    });
+    return result;
+}

@@ -62,6 +62,18 @@ func promptServer(current string) (string, bool, error) {
 	return string(out), len(out) > 0, err
 }
 
+func pickProfile() (string, error) {
+	const prompt = `Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Filter = 'OpenWRT Clipboard (*.clipprofile)|*.clipprofile'
+if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.FileName) }`
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-Command", prompt)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	data, err := cmd.Output()
+	return string(data), err
+}
+
 const loginKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 const loginName = "OpenWRT Clipboard"
 

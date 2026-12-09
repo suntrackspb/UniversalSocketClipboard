@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	profile   = flag.String("profile", "", "Path to the paired device .clipprofile file")
 	serverURL = flag.String("server", "", "Server host:port or WebSocket URL (overrides config file)")
 	clientID  = flag.String("id", "", "Client ID (auto-generated if empty)")
 	debug     = flag.Bool("debug", false, "Enable debug logging (connection errors, reconnects, etc.)")
@@ -39,7 +40,17 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("Server URL: %s", address)
-	session := client.StartSession(address, *clientID, *debug, false)
+	if *profile == "" {
+		*profile, err = client.ProfilePath()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	credentials, err := client.LoadProfile(*profile)
+	if err != nil {
+		log.Fatalf("Cannot load device profile: %v. Use -profile PATH", err)
+	}
+	session := client.StartSession(address, *clientID, *debug, false, credentials)
 	sigint := make(chan os.Signal, 1)
 	signal.Notify(sigint, os.Interrupt, syscall.SIGTERM)
 	<-sigint

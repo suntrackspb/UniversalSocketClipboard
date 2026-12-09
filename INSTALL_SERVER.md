@@ -16,27 +16,27 @@ Manual installation and autostart of the Universal Socket Clipboard server on Op
 - **Linux (x64)** — `clipboard-server-linux` — для серверов, NAS, обычного Linux
 - **Windows (x64)** — `clipboard-server-windows.exe` — для Windows-серверов и рабочих станций
 
-Параметр запуска: `-addr` — адрес и порт HTTP (по умолчанию `:9090`). Эндпоинты: `/ws` (WebSocket), `/health` (JSON), `/` (веб-страница статуса).
+Параметр запуска: `-addr` — адрес и порт HTTPS (по умолчанию `:9090`). Эндпоинты: `/ws` (WebSocket), `/health` (JSON), `/` (веб-страница статуса).
 
 ---
 
-### ⚠️ Только для локальной сети
+### Защищённое подключение
 
-Сервер **не имеет аутентификации и шифрования**. Любой, кто может открыть порт
-`9090`, читает и **перезаписывает** буфер обмена на всех подключённых
-устройствах (а через буфер часто проходят пароли и одноразовые коды). Держите
-порт доступным только из LAN:
+Сервер использует TLS 1.3. Для доступа к буферу клиент предъявляет сертификат своего устройства и проверяет сертификат и адрес сервера. Страницы `/` и `/health` доступны по HTTPS без профиля и содержат только статистику. Сервер и подключённые устройства видят текст буфера. Держите порт в локальной сети.
 
-- **OpenWRT:** входящий трафик из WAN по умолчанию отбрасывается — просто
-  **не создавайте** для порта `9090` правило проброса (port forward) или
-  traffic-rule «WAN → this device». Проверка снаружи: `nc -vz <ваш_внешний_IP> 9090`
-  должен давать отказ.
-- **Linux-сервер:** привяжите сервис к адресу в LAN, а не ко всем интерфейсам —
-  `-addr 192.168.1.10:9090` вместо `-addr :9090`. Либо закройте порт файрволом:
-  `ufw allow from 192.168.0.0/16 to any port 9090` (и `ufw deny 9090` для всего
-  остального), либо аналогичное правило nftables/iptables.
-- Не публикуйте `9090` наружу через реверс-прокси без собственного слоя
-  авторизации.
+На машине с сервером один раз создайте его сертификат. Укажите тот IP или DNS-адрес, который будете вводить на клиентах. Затем выпустите отдельный профиль для каждого устройства. Пример для OpenWRT после загрузки бинарника:
+
+```sh
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/windows.clipprofile
+```
+
+Перенесите нужный файл на каждое устройство через SSH/SCP или USB. Например, на Mac выполните `scp root@192.168.1.1:/tmp/mac.clipprofile .`. В меню приложения выберите «Импортировать профиль устройства…». Для CLI подойдёт `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. В профиле есть закрытый ключ устройства. После импорта удалите лишние копии. Закрытый ключ сервера `server.pem` храните в каталоге сервера.
+
+Чтобы отозвать доступ Mac, удалите его **публичный** сертификат `devices/mac.crt` из каталога сервера. Новые подключения сразу будут отклонены. Для немедленного отключения уже открытого соединения перезапустите сервер. Сертификаты действуют пять лет. Для смены адреса в сертификате или обновления удостоверения сервера создайте новый TLS-каталог и заново выдайте профили.
+
+При переходе с предыдущей версии остановите старый сервер и обновите все клиенты. Сохранённые адреса `ws://` клиент автоматически открывает по `wss://`. Для Linux-сервера используйте тот же постоянный каталог во всех командах, в том числе в systemd. На Windows можно использовать `-tls-dir "$env:LOCALAPPDATA\OpenWRTClipboard\server"` в PowerShell, а в задаче автозапуска укажите полный путь. Доступ к каталогу с ключом сервера и папке выдачи профилей должен быть только у учётной записи администратора или службы. В Windows проверьте унаследованные права этих папок.
 
 ---
 
@@ -53,8 +53,9 @@ make server-openwrt
 scp bin/clipboard-server-openwrt root@192.168.1.1:/tmp/clipboard-server
 ssh root@192.168.1.1 "chmod +x /tmp/clipboard-server"
 
+# Сначала выполните -init-tls и -pair из раздела выше.
 # Запуск вручную (в фоне)
-ssh root@192.168.1.1 "nohup /tmp/clipboard-server -addr :9090 > /tmp/clipboard-server.log 2>&1 &"
+ssh root@192.168.1.1 "nohup /tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090 > /tmp/clipboard-server.log 2>&1 &"
 ```
 
 Либо используйте скрипт развёртывания: `./deploy.sh` (см. README).
@@ -69,7 +70,7 @@ tail -f /tmp/clipboard-server.log
 killall clipboard-server
 
 # Проверка
-curl http://192.168.1.1:9090/health
+curl --cacert /etc/clipboard-server/server.crt https://192.168.1.1:9090/health
 ```
 
 ---
@@ -97,7 +98,7 @@ After=network.target
 [Service]
 Type=simple
 User=root
-ExecStart=/usr/local/bin/clipboard-server -addr :9090
+ExecStart=/usr/local/bin/clipboard-server -tls-dir /etc/clipboard-server -addr :9090
 Restart=always
 RestartSec=5
 
@@ -150,7 +151,7 @@ sudo systemctl edit clipboard-server
 ```ini
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/clipboard-server -addr :8080
+ExecStart=/usr/local/bin/clipboard-server -tls-dir /etc/clipboard-server -addr :8080
 ```
 
 Затем:
@@ -165,14 +166,14 @@ sudo systemctl restart clipboard-server
 ### Windows (x64)
 
 1. Скопируйте `clipboard-server-windows.exe` на целевую машину (например в `C:\Program Files\clipboard-server\`).
-2. Запуск вручную (PowerShell или cmd):
+2. Запуск вручную (PowerShell):
 
 ```powershell
 cd "C:\Program Files\clipboard-server"
-.\clipboard-server-windows.exe -addr :9090
+.\clipboard-server-windows.exe -tls-dir "$env:LOCALAPPDATA\OpenWRTClipboard\server" -addr :9090
 ```
 
-Для постоянной работы можно создать задачу в Планировщике заданий (аналогично клиенту в INSTALL_RU.md / INSTALL_EN.md): триггер «При запуске» или «При входе в систему», действие — запуск `clipboard-server-windows.exe -addr :9090`.
+Для постоянной работы можно создать задачу в Планировщике заданий (аналогично клиенту в INSTALL_RU.md / INSTALL_EN.md): триггер «При запуске» или «При входе в систему», действие — запуск того же бинарника с полным путём к TLS-каталогу в аргументах.
 
 ---
 
@@ -194,26 +195,27 @@ The server is provided as three binaries:
 - **Linux (x64)** — `clipboard-server-linux` — for servers, NAS, desktop Linux
 - **Windows (x64)** — `clipboard-server-windows.exe` — for Windows servers and workstations
 
-Launch option: `-addr` — HTTP address and port (default `:9090`). Endpoints: `/ws` (WebSocket), `/health` (JSON), `/` (status page).
+Launch option: `-addr` — HTTPS address and port (default `:9090`). Endpoints: `/ws` (WebSocket), `/health` (JSON), `/` (status page).
 
 ---
 
-### ⚠️ LAN only
+### Secure connections
 
-The server has **no authentication and no encryption**. Anyone who can reach port
-`9090` can read and **overwrite** the clipboard on every connected device (and
-clipboards routinely carry passwords and one-time codes). Keep the port reachable
-from the LAN only:
+The server uses TLS 1.3. Clipboard clients verify the server certificate and hostname and present an enrolled device certificate. The HTTPS status endpoints expose only statistics and do not require a device profile. The server and paired endpoints can read clipboard text. Keep the port on the LAN.
 
-- **OpenWRT:** inbound WAN traffic is dropped by default — simply **do not add** a
-  port forward or a "WAN → this device" traffic rule for port `9090`. Verify from
-  outside: `nc -vz <your_public_IP> 9090` should be refused.
-- **Linux server:** bind the service to a LAN address instead of all interfaces —
-  `-addr 192.168.1.10:9090` rather than `-addr :9090`. Or firewall the port:
-  `ufw allow from 192.168.0.0/16 to any port 9090` (plus `ufw deny 9090`), or an
-  equivalent nftables/iptables rule.
-- Do not expose `9090` to the internet through a reverse proxy without adding your
-  own auth layer.
+Initialize the server identity once with the IP or DNS hostname that clients will use. Issue a separate profile for each device. On OpenWRT, after uploading the binary:
+
+```sh
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/windows.clipprofile
+```
+
+Transfer each profile privately over SSH/SCP or USB. For example, on the Mac run `scp root@192.168.1.1:/tmp/mac.clipprofile .` and choose the import-profile menu item. CLI users can run `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. Profiles contain private device keys. Remove spare copies after importing. Keep `server.pem` private on the server.
+
+To revoke the Mac, remove its public certificate `devices/mac.crt` from the TLS directory. New connections are denied immediately. Restart the server to disconnect existing sessions immediately. Certificates last five years. To rotate the server identity or change its certified hostname, initialize a new directory and reissue profiles.
+
+When upgrading, stop the old server and upgrade all clients. Saved `ws://` addresses automatically use `wss://`. On Linux, specify the same persistent TLS directory in setup commands and in systemd. On Windows, for example, use `-tls-dir "$env:LOCALAPPDATA\OpenWRTClipboard\server"` in PowerShell and the expanded absolute path in the scheduled task. Restrict access to the server key directory and profile export folder to the server administrator or service account. On Windows check the inherited permissions of these folders.
 
 ---
 
@@ -230,8 +232,8 @@ make server-openwrt
 scp bin/clipboard-server-openwrt root@192.168.1.1:/tmp/clipboard-server
 ssh root@192.168.1.1 "chmod +x /tmp/clipboard-server"
 
-# Run manually (background)
-ssh root@192.168.1.1 "nohup /tmp/clipboard-server -addr :9090 > /tmp/clipboard-server.log 2>&1 &"
+# Run -init-tls and -pair as described above, then start the server.
+ssh root@192.168.1.1 "nohup /tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090 > /tmp/clipboard-server.log 2>&1 &"
 ```
 
 Or use the deploy script: `./deploy.sh` (see README).
@@ -246,7 +248,7 @@ tail -f /tmp/clipboard-server.log
 killall clipboard-server
 
 # Check
-curl http://192.168.1.1:9090/health
+curl --cacert /etc/clipboard-server/server.crt https://192.168.1.1:9090/health
 ```
 
 ---
@@ -274,7 +276,7 @@ After=network.target
 [Service]
 Type=simple
 User=root
-ExecStart=/usr/local/bin/clipboard-server -addr :9090
+ExecStart=/usr/local/bin/clipboard-server -tls-dir /etc/clipboard-server -addr :9090
 Restart=always
 RestartSec=5
 
@@ -327,7 +329,7 @@ Add or change in the `[Service]` section:
 ```ini
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/clipboard-server -addr :8080
+ExecStart=/usr/local/bin/clipboard-server -tls-dir /etc/clipboard-server -addr :8080
 ```
 
 Then:
@@ -342,14 +344,14 @@ sudo systemctl restart clipboard-server
 ### Windows (x64)
 
 1. Copy `clipboard-server-windows.exe` to the target machine (e.g. `C:\Program Files\clipboard-server\`).
-2. Run manually (PowerShell or cmd):
+2. Run manually (PowerShell):
 
 ```powershell
 cd "C:\Program Files\clipboard-server"
-.\clipboard-server-windows.exe -addr :9090
+.\clipboard-server-windows.exe -tls-dir "$env:LOCALAPPDATA\OpenWRTClipboard\server" -addr :9090
 ```
 
-For running at startup, create a scheduled task (similar to the client in INSTALL_RU.md / INSTALL_EN.md): trigger “At startup” or “At log on”, action — run `clipboard-server-windows.exe -addr :9090`.
+For running at startup, create a scheduled task (similar to the client in INSTALL_RU.md / INSTALL_EN.md): trigger “At startup” or “At log on”, action — run the same binary with the absolute TLS directory path in its arguments.
 
 ---
 

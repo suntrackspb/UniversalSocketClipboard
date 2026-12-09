@@ -13,10 +13,9 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  protocol.ReadBufferSize,
 	WriteBufferSize: protocol.WriteBufferSize,
 	CheckOrigin: func(r *http.Request) bool {
-		// Origin не проверяем: клиенты нативные, а не браузерные.
-		// Ограничение доступа - на уровне сети (порт 9090 только из LAN,
-		// см. INSTALL_SERVER.md).
-		return true
+		// Native clients do not send Origin. Browser pages cannot use an
+		// installed device identity to subscribe on the user's behalf.
+		return len(r.Header.Values("Origin")) == 0
 	},
 }
 
@@ -27,6 +26,10 @@ type WebSocketConn struct {
 
 // HandleWebSocket обрабатывает WebSocket соединения
 func HandleWebSocket(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+		http.Error(w, "paired device certificate required", http.StatusForbidden)
+		return
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("WebSocket upgrade error: %v", err)
@@ -97,9 +100,6 @@ func (c *Client) readPump() {
 		// Обрабатываем сообщение в зависимости от типа
 		switch msg.Type {
 		case protocol.TypeClipboardUpdate:
-			// %.8s не паникует на коротком/пустом хеше в отличие от msg.Hash[:8]
-			log.Printf("Clipboard update from client %s (hash: %.8s, size: %d bytes)",
-				c.ID, msg.Hash, len(msg.Content))
 
 			c.Hub.events <- hubEvent{client: c, message: msg}
 

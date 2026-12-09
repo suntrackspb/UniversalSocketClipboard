@@ -2,7 +2,11 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"log"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,30 +18,34 @@ const writeWait = 10 * time.Second
 
 type WSClient struct {
 	serverURL, clientID string
+	dialer              websocket.Dialer
 	debug               bool
 	reconnectDelay      time.Duration
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	wg                  sync.WaitGroup
 
-	mu          sync.Mutex
-	conn        *websocket.Conn
-	pending     *protocol.Message
-	inFlight    *protocol.Message
-	connected   bool
-	retrying    bool
-	lastSent    time.Time
-	wake        chan struct{}
-	receiveChan chan *protocol.Message
+	mu            sync.Mutex
+	conn          *websocket.Conn
+	pending       *protocol.Message
+	inFlight      *protocol.Message
+	connected     bool
+	retrying      bool
+	securityIssue string
+	lastSent      time.Time
+	wake          chan struct{}
+	receiveChan   chan *protocol.Message
 
 	// Installed before Start. A session applies incoming messages in wire order.
 	onClipboard       func(content string, snapshot bool)
 	skipFirstSnapshot bool
 }
 
-func NewWSClient(serverURL, clientID string, debug bool) *WSClient {
+func NewWSClient(serverURL, clientID string, debug bool, credentials *tls.Config) *WSClient {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &WSClient{serverURL: serverURL, clientID: clientID, debug: debug,
+	dialer := *websocket.DefaultDialer
+	dialer.TLSClientConfig = credentials
+	return &WSClient{dialer: dialer, serverURL: serverURL, clientID: clientID, debug: debug,
 		ctx: ctx, cancel: cancel, reconnectDelay: 5 * time.Second,
 		wake: make(chan struct{}, 1), receiveChan: make(chan *protocol.Message, 10)}
 }
@@ -51,7 +59,7 @@ func (c *WSClient) run() {
 	defer c.wg.Done()
 	defer close(c.receiveChan)
 	for c.ctx.Err() == nil {
-		conn, _, err := websocket.DefaultDialer.DialContext(c.ctx, c.serverURL, nil)
+		conn, err := c.dial()
 		if err == nil {
 			c.mu.Lock()
 			c.conn = conn
@@ -69,6 +77,14 @@ func (c *WSClient) run() {
 		}
 		c.mu.Lock()
 		c.retrying = true
+		c.securityIssue = ""
+		var verification *tls.CertificateVerificationError
+		switch {
+		case errors.As(err, &verification):
+			c.securityIssue = "Проверьте адрес и сертификат сервера"
+		case errors.Is(err, errDeviceDenied):
+			c.securityIssue = "Сервер отклонил профиль устройства"
+		}
 		c.mu.Unlock()
 		if err != nil && c.debug {
 			log.Printf("Clipboard connection: %v", err)
@@ -79,6 +95,19 @@ func (c *WSClient) run() {
 		case <-time.After(c.reconnectDelay):
 		}
 	}
+}
+
+var errDeviceDenied = errors.New("server denied this device profile")
+
+func (c *WSClient) dial() (*websocket.Conn, error) {
+	if !strings.HasPrefix(c.serverURL, "wss://") || c.dialer.TLSClientConfig == nil {
+		return nil, errors.New("secure server address and device profile required")
+	}
+	conn, response, err := c.dialer.DialContext(c.ctx, c.serverURL, nil)
+	if err != nil && response != nil && response.StatusCode == http.StatusForbidden {
+		return nil, errDeviceDenied
+	}
+	return conn, err
 }
 
 // The server sends its initial snapshot before acknowledging our hello. Resolve
@@ -113,6 +142,7 @@ func (c *WSClient) serveConn(conn *websocket.Conn) error {
 	c.skipFirstSnapshot = false
 	c.mu.Lock()
 	c.connected = true
+	c.securityIssue = ""
 	c.mu.Unlock()
 
 	refresh := func(string) error { return conn.SetReadDeadline(time.Now().Add(2*protocol.PingInterval + writeWait)) }

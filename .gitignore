@@ -41,3 +41,7 @@ config.local.json
 
 # Project status (local only)
 PROJECT_STATUS.md
+
+# Private TLS enrollment material
+*.clipprofile
+clipboard-tls/

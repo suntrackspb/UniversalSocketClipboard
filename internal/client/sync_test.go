@@ -3,8 +3,10 @@ package client
 import (
 	"errors"
 	"fmt"
+	"github.com/denisuvarov/openwrt-clipboard/internal/pairing"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,17 +51,35 @@ func TestOfflineCopyWinsOnReconnection(t *testing.T) {
 	hub := server.NewHub()
 	go hub.Run()
 	var offline atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/laptop" && offline.Load() {
 			http.Error(w, "offline", http.StatusServiceUnavailable)
 			return
 		}
 		server.HandleWebSocket(hub, w, r)
 	}))
+	dir := t.TempDir()
+	if err := pairing.Init(dir, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	serverTLS, err := pairing.ServerTLS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.TLS = serverTLS
+	srv.StartTLS()
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
 	newPeer := func(path string) *WSClient {
-		c := NewWSClient(url+path, path, false)
+		profile := filepath.Join(dir, strings.TrimPrefix(path, "/")+".clipprofile")
+		if err := pairing.Issue(dir, profile); err != nil {
+			t.Fatal(err)
+		}
+		creds, err := LoadProfile(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := NewWSClient(url+path, path, false, creds)
 		c.reconnectDelay = 10 * time.Millisecond
 		c.Start()
 		t.Cleanup(func() { c.Close() })
@@ -100,7 +120,7 @@ func TestOfflineCopyWinsOnReconnection(t *testing.T) {
 }
 
 func TestResumeKeepsPausedClipboardLocal(t *testing.T) {
-	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	es := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := testUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -116,7 +136,7 @@ func TestResumeKeepsPausedClipboardLocal(t *testing.T) {
 		_, _, _ = conn.ReadMessage()
 	}))
 	defer es.Close()
-	c := NewWSClient("ws"+strings.TrimPrefix(es.URL, "http"), "laptop", false)
+	c := NewWSClient("ws"+strings.TrimPrefix(es.URL, "http"), "laptop", false, testTLS(es))
 	c.skipFirstSnapshot = true
 	c.Start()
 	defer c.Close()
@@ -135,7 +155,7 @@ func TestLostAcknowledgementRetriesLatestCopy(t *testing.T) {
 	retried := make(chan string, 1)
 	drop := make(chan struct{})
 	var attempts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := testUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -164,7 +184,7 @@ func TestLostAcknowledgementRetriesLatestCopy(t *testing.T) {
 		conn.ReadMessage()
 	}))
 	defer srv.Close()
-	c := NewWSClient("ws"+strings.TrimPrefix(srv.URL, "http"), "client", false)
+	c := NewWSClient("ws"+strings.TrimPrefix(srv.URL, "http"), "client", false, testTLS(srv))
 	c.reconnectDelay = 10 * time.Millisecond
 	c.Start()
 	defer c.Close()
