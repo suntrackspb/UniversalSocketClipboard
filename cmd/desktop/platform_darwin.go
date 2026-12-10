@@ -3,8 +3,9 @@ package main
 /*
 #cgo LDFLAGS: -framework Cocoa
 #include <stdlib.h>
-char* chooseProfile(void);
-char* promptAddress(const char*);
+void settingsCreate(void);
+void settingsShow(void);
+void settingsUpdate(const char*,const char*,const char*,const char*,const char*,int,int);
 void alertError(const char*);
 void enableReopen(void);
 */
@@ -62,17 +63,6 @@ func showError(err error) {
 	C.alertError(text)
 }
 
-func promptServer(current string) (string, bool, error) {
-	text := C.CString(current)
-	defer C.free(unsafe.Pointer(text))
-	out := C.promptAddress(text)
-	if out == nil {
-		return "", false, nil
-	}
-	defer C.free(unsafe.Pointer(out))
-	return C.GoString(out), true, nil
-}
-
 const agentID = "com.universalsocketclipboard.desktop"
 
 func loginPath() (string, error) {
@@ -122,11 +112,40 @@ func setLogin(enable bool) error {
 	return os.WriteFile(p, []byte(doc), 0600)
 }
 
-func pickProfile() (string, error) {
-	out := C.chooseProfile()
-	if out == nil {
-		return "", nil
+type settingsWindow struct{}
+
+var settingsActions chan<- action
+
+//export desktopSettingsAction
+func desktopSettingsAction(kind, value *C.char) {
+	settingsActions <- action{C.GoString(kind), C.GoString(value)}
+}
+
+func newSettingsWindow(actions chan<- action) (*settingsWindow, error) {
+	settingsActions = actions
+	C.settingsCreate()
+	return &settingsWindow{}, nil
+}
+func (*settingsWindow) show() { C.settingsShow() }
+func (*settingsWindow) render(v view) {
+	values := []string{v.address, v.status, v.profile, v.last, v.notice}
+	var args [5]*C.char
+	for i, value := range values {
+		args[i] = C.CString(value)
+		defer C.free(unsafe.Pointer(args[i]))
 	}
-	defer C.free(unsafe.Pointer(out))
-	return C.GoString(out), nil
+	var flags C.int
+	if v.ready {
+		flags |= 1
+	}
+	if v.paused {
+		flags |= 2
+	}
+	if v.login {
+		flags |= 4
+	}
+	if v.busy {
+		flags |= 8
+	}
+	C.settingsUpdate(args[0], args[1], args[2], args[3], args[4], flags, C.int(v.revision))
 }

@@ -6,6 +6,7 @@ require (
 	github.com/atotto/clipboard v0.1.4
 	github.com/getlantern/systray v1.2.2
 	github.com/gorilla/websocket v1.5.1
+	github.com/lxn/win v0.0.0-20210218163916-a377121e959e
 	golang.org/x/sys v0.13.0
 )
 

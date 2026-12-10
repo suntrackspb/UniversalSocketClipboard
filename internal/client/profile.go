@@ -1,15 +1,38 @@
 package client
 
 import (
+	"context"
 	"crypto/tls"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/denisuvarov/openwrt-clipboard/internal/pairing"
 )
 
+var pairedFilename = regexp.MustCompile(`^device-[0-9a-f]{64}\.clipprofile$`)
+
+func PairDevice(ctx context.Context, code string) (string, *tls.Config, error) {
+	dir, err := ConfigDir()
+	if err != nil {
+		return "", nil, err
+	}
+	address, file, err := pairing.Redeem(ctx, dir, code)
+	if err != nil {
+		return "", nil, err
+	}
+	cfg, err := LoadProfile(filepath.Join(dir, file))
+	if err != nil {
+		return "", nil, err
+	}
+	return address, cfg, saveConnection(address, file)
+}
+
 func ProfilePath() (string, error) {
 	dir, err := ConfigDir()
+	if file, ok := configValue("device-profile="); ok && pairedFilename.MatchString(file) {
+		return filepath.Join(dir, file), err
+	}
 	return filepath.Join(dir, pairing.ProfileName), err
 }
 
@@ -30,11 +53,12 @@ func ImportProfile(source string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, err := ProfilePath()
+	dir, err := ConfigDir()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	path := filepath.Join(dir, pairing.ProfileName)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".profile-*")
@@ -50,5 +74,13 @@ func ImportProfile(source string) (*tls.Config, error) {
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	return cfg, os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return nil, err
+	}
+	if _, selected := configValue("device-profile="); selected {
+		if err := updateConfig([]string{"device-profile=" + pairing.ProfileName}); err != nil {
+			return nil, err
+		}
+	}
+	return cfg, nil
 }

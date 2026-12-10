@@ -24,15 +24,21 @@ Manual installation and autostart of the Universal Socket Clipboard server on Op
 
 Сервер использует TLS 1.3. Для доступа к буферу клиент предъявляет сертификат своего устройства и проверяет сертификат и адрес сервера. Страницы `/` и `/health` доступны по HTTPS без профиля и содержат только статистику. Сервер и подключённые устройства видят текст буфера. Держите порт в локальной сети.
 
-На машине с сервером один раз создайте его сертификат. Укажите тот IP или DNS-адрес, который будете вводить на клиентах. Затем выпустите отдельный профиль для каждого устройства. Пример для OpenWRT после загрузки бинарника:
+При первой установке создайте удостоверение сервера для IP или DNS-имени, по которому к нему будут подключаться. Если сервер уже настроен, используйте его существующий TLS-каталог.
 
 ```sh
 /tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
-/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
-/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/windows.clipprofile
 ```
 
-Перенесите нужный файл на каждое устройство через SSH/SCP или USB. Например, на Mac выполните `scp root@192.168.1.1:/tmp/mac.clipprofile .`. В меню приложения выберите «Импортировать профиль устройства…». Для CLI подойдёт `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. В профиле есть закрытый ключ устройства. После импорта удалите лишние копии. Закрытый ключ сервера `server.pem` храните в каталоге сервера.
+Для графического клиента обновите работающий сервер до сборки с поддержкой `-invite`. На сервере выпустите приглашение с отдельным именем для каждого устройства. Укажите порт работающей службы.
+
+```sh
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090 -invite windows
+```
+
+Передайте строку `clip1.…` приватно. Она действует 10 минут и даёт право зарегистрировать одно устройство. Вставьте её в поле «Одноразовое приглашение с сервера» и нажмите «Привязать». Клиент получит адрес и сертификат сервера из приглашения, создаст ключ на устройстве и отправит серверу публичный сертификат. После успешной привязки начнётся синхронизация.
+
+Для CLI или ручного импорта можно выпустить файл командой `/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile`. Перенесите его на нужное устройство через SSH/SCP или USB. В окне «Настройки» укажите адрес и выберите «Импорт профиля…». Для CLI подойдёт `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. В этом файле есть закрытый ключ устройства. После импорта удалите лишние копии. Закрытый ключ сервера `server.pem` храните в каталоге сервера.
 
 Чтобы отозвать доступ Mac, удалите его **публичный** сертификат `devices/mac.crt` из каталога сервера. Новые подключения сразу будут отклонены. Для немедленного отключения уже открытого соединения перезапустите сервер. Сертификаты действуют пять лет. Для смены адреса в сертификате или обновления удостоверения сервера создайте новый TLS-каталог и заново выдайте профили.
 
@@ -203,15 +209,21 @@ Launch option: `-addr` — HTTPS address and port (default `:9090`). Endpoints: 
 
 The server uses TLS 1.3. Clipboard clients verify the server certificate and hostname and present an enrolled device certificate. The HTTPS status endpoints expose only statistics and do not require a device profile. The server and paired endpoints can read clipboard text. Keep the port on the LAN.
 
-Initialize the server identity once with the IP or DNS hostname that clients will use. Issue a separate profile for each device. On OpenWRT, after uploading the binary:
+On first installation, initialize the server identity for the IP or DNS hostname clients will use. For an existing installation, use its existing TLS directory.
 
 ```sh
 /tmp/clipboard-server -tls-dir /etc/clipboard-server -init-tls 192.168.1.1
-/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile
-/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/windows.clipprofile
 ```
 
-Transfer each profile privately over SSH/SCP or USB. For example, on the Mac run `scp root@192.168.1.1:/tmp/mac.clipprofile .` and choose the import-profile menu item. CLI users can run `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. Profiles contain private device keys. Remove spare copies after importing. Keep `server.pem` private on the server.
+To enroll a desktop client, upgrade the running server to a build with invitation support. On the server, use its listening port and a unique device name.
+
+```sh
+/tmp/clipboard-server -tls-dir /etc/clipboard-server -addr :9090 -invite windows
+```
+
+Send the `clip1.…` line privately. It allows one device to enroll within ten minutes. Paste it into the invitation field in Settings and select **Привязать**. The invitation supplies the address and server certificate. The client generates its private key locally and registers its public certificate. Synchronization starts after enrollment.
+
+For the CLI or manual import, run `/tmp/clipboard-server -tls-dir /etc/clipboard-server -pair /tmp/mac.clipprofile`. Transfer the file privately over SSH/SCP or USB. Enter the server address in Settings and select **Импорт профиля…**, or run `clipboard-client -server 192.168.1.1:9090 -profile ./mac.clipprofile`. These files contain private device keys. Remove spare copies after importing. Keep `server.pem` private on the server.
 
 To revoke the Mac, remove its public certificate `devices/mac.crt` from the TLS directory. New connections are denied immediately. Restart the server to disconnect existing sessions immediately. Certificates last five years. To rotate the server identity or change its certified hostname, initialize a new directory and reissue profiles.
 

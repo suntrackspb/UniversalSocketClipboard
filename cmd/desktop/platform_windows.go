@@ -3,8 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -49,29 +47,6 @@ func showError(err error) {
 	text, _ := windows.UTF16PtrFromString(err.Error())
 	windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW").Call(0,
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x10010)
-}
-
-func promptServer(current string) (string, bool, error) {
-	const prompt = `Add-Type -AssemblyName Microsoft.VisualBasic
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-[Console]::Write([Microsoft.VisualBasic.Interaction]::InputBox('Введите IP и порт сервера, например 192.168.1.1:9090.', 'OpenWRT Clipboard', $env:CLIPBOARD_SERVER_INPUT))`
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-Command", prompt)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Env = append(os.Environ(), "CLIPBOARD_SERVER_INPUT="+current)
-	out, err := cmd.Output()
-	return string(out), len(out) > 0, err
-}
-
-func pickProfile() (string, error) {
-	const prompt = `Add-Type -AssemblyName System.Windows.Forms
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$dialog = New-Object System.Windows.Forms.OpenFileDialog
-$dialog.Filter = 'OpenWRT Clipboard (*.clipprofile)|*.clipprofile'
-if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.FileName) }`
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-Command", prompt)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	data, err := cmd.Output()
-	return string(data), err
 }
 
 const loginKey = `Software\Microsoft\Windows\CurrentVersion\Run`

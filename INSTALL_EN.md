@@ -4,7 +4,9 @@ Instructions for installing the client as a system service so it starts automati
 
 ## Desktop app for macOS and Windows
 
-Build with `make desktop-macos` on a Mac or `make desktop-windows` for Windows x64. Releases that include the desktop client provide separate `clipboard-desktop-*.zip` archives. Extract the app to a permanent folder, double-click it and enter the IP and port, for example `192.168.1.1:9090`. Import the `.clipprofile` issued for this device. The CLI accepts `-profile PATH` or reads `device.clipprofile` next to the config. [Profile enrollment and revocation](INSTALL_SERVER.md#secure-connections). The clipboard icon provides settings, pause and launch at login. When migrating from the CLI, stop the old client and disable its LaunchAgent or Windows scheduled task first.
+Build with `make desktop-macos` on a Mac or `make desktop-windows` for Windows x64. Releases that include the desktop client provide separate `clipboard-desktop-*.zip` archives. Extract the app to a permanent folder and open it. On first launch, Settings opens automatically. Paste the invitation issued by the server’s `-invite` command and click **Привязать**. For an existing `.clipprofile` file, enter the IP and port (for example `192.168.1.1:9090`), save the address, then select **Импорт профиля…**. Synchronization starts after setup. Closing Settings leaves the app running. Use the tray icon to reopen Settings, pause or quit. [Invitations, profiles and revocation](INSTALL_SERVER.md#secure-connections)
+
+When migrating from the CLI, stop the old client and disable its LaunchAgent or Windows scheduled task first.
 
 ## Configuration file
 

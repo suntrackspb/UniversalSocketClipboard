@@ -8,6 +8,7 @@ import (
 	"time"
 
 	goclipboard "github.com/atotto/clipboard"
+	"github.com/denisuvarov/openwrt-clipboard/internal/pairing"
 	"github.com/denisuvarov/openwrt-clipboard/internal/protocol"
 )
 
@@ -65,7 +66,7 @@ func (m *ClipboardMonitor) pollLocked() {
 	first := !m.initialized
 	m.initialized = true
 	var hash string
-	if len(content) > 0 && len(content) <= protocol.MaxContentSize && !isFilePath(content) {
+	if len(content) > 0 && len(content) <= protocol.MaxContentSize && !pairing.IsInvitation(content) && !isFilePath(content) {
 		hash = protocol.ComputeHash(content)
 	}
 	if hash == m.lastHash && m.retryWrite != nil {

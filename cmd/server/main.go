@@ -19,12 +19,24 @@ var (
 	addr     = flag.String("addr", ":9090", "HTTPS server address")
 	tlsDir   = flag.String("tls-dir", "clipboard-tls", "Directory containing the server identity and public device certificates")
 	initHost = flag.String("init-tls", "", "Create a server identity for this IP or hostname and exit")
+	invite   = flag.String("invite", "", "Create a 10-minute single-device invitation for NAME and exit")
 	pair     = flag.String("pair", "", "Issue a new device profile at this path and exit")
 	version  = "dev" // Будет заменено при сборке через -ldflags
 )
 
 func main() {
 	flag.Parse()
+	if *invite != "" {
+		if *initHost != "" || *pair != "" {
+			log.Fatal("Choose one provisioning command")
+		}
+		code, err := pairing.Invite(*tlsDir, *invite, *addr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(code)
+		return
+	}
 	if *initHost != "" && *pair != "" {
 		log.Fatal("Choose either -init-tls or -pair")
 	}
@@ -55,6 +67,7 @@ func main() {
 	go hub.Run()
 
 	// Настраиваем HTTP роуты
+	http.Handle("/pair/v1", pairing.InviteHandler(*tlsDir))
 	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		server.HandleWebSocket(hub, w, r)
 	})

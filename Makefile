@@ -214,11 +214,24 @@ run-client: local-client
 
 .PHONY: desktop-macos desktop-windows
 MAC_APP := $(BIN_DIR)/OpenWRT Clipboard.app
+MAC_APP_ARCH = $(if $(GOARCH),$(GOARCH),$(shell go env GOARCH))
+MAC_APP_MIN_arm64 := 11.0
+MAC_APP_MIN_amd64 := 10.15
+MAC_APP_MIN = $(MAC_APP_MIN_$(MAC_APP_ARCH))
 
 desktop-macos:
 	@mkdir -p "$(MAC_APP)/Contents/MacOS"
 	cp packaging/macos/Info.plist "$(MAC_APP)/Contents/Info.plist"
-	CGO_ENABLED=1 go build -trimpath -o "$(MAC_APP)/Contents/MacOS/clipboard-desktop" ./cmd/desktop
+	plutil -insert LSMinimumSystemVersion -string "$(MAC_APP_MIN)" "$(MAC_APP)/Contents/Info.plist"
+	MACOSX_DEPLOYMENT_TARGET="$(MAC_APP_MIN)" CGO_ENABLED=1 \
+		CGO_CFLAGS="$(CGO_CFLAGS) -mmacosx-version-min=$(MAC_APP_MIN)" \
+		CGO_LDFLAGS="$(CGO_LDFLAGS) -mmacosx-version-min=$(MAC_APP_MIN)" \
+		go build -trimpath -o "$(MAC_APP)/Contents/MacOS/clipboard-desktop" ./cmd/desktop
+	@actual=$$(xcrun vtool -show-build "$(MAC_APP)/Contents/MacOS/clipboard-desktop" | \
+		awk '/cmd LC_VERSION_MIN_MACOSX/ { legacy=1 } $$1=="minos" || (legacy && $$1=="version") { print $$2; exit }'); \
+		if [ "$$actual" != "$(MAC_APP_MIN)" ]; then \
+			echo "Unexpected Mach-O deployment target: $$actual (expected $(MAC_APP_MIN))" >&2; exit 1; \
+		fi
 	codesign --force --sign - "$(MAC_APP)"
 
 desktop-windows:
